@@ -56,6 +56,7 @@ static uintptr_t g_pad_addr;
 static int g_logged_pad_scan;
 static int g_logged_pads;
 static int g_scan_done;
+static int g_tables_at_pass;
 static int g_logged_reject;
 static uintptr_t g_game_base;
 static uintptr_t g_game_end;
@@ -245,13 +246,6 @@ static int table_objects_unchanged(const FoundTable *table) {
     return 1;
 }
 
-#define SCAN_BUDGET_MS 40
-#define SCAN_CHUNK 65536
-
-static int scan_budget_gone(DWORD started) {
-    return GetTickCount() - started >= SCAN_BUDGET_MS;
-}
-
 static void snapshot_table(FoundTable *table) {
     int kb;
     table->logged_stale = 0;
@@ -378,16 +372,16 @@ static int key_run_candidate(uintptr_t pointers) {
     return 0;
 }
 
-static uintptr_t scan_header_bytes(uintptr_t cursor, uintptr_t end, DWORD started) {
+#define SCAN_BUDGET_MS 40
+#define SCAN_CHUNK 65536
+
+static void scan_header_bytes(uintptr_t cursor, uintptr_t end) {
     static const int k_pointer_delta[] = {12, 16, 8, 4, 20};
     unsigned char buf[SCAN_CHUNK + 24];
     while (range_fits(cursor, end, 4) && g_table_count < MAX_TABLES) {
         size_t want = (size_t)(end - cursor);
         size_t extra;
         size_t offset;
-        if (scan_budget_gone(started)) {
-            return cursor;
-        }
         if (want > SCAN_CHUNK) {
             want = SCAN_CHUNK;
         }
@@ -398,7 +392,7 @@ static uintptr_t scan_header_bytes(uintptr_t cursor, uintptr_t end, DWORD starte
         if (!safe_copy(cursor, buf, want + extra)) {
             uintptr_t next = (cursor + 0x1000u) & ~(uintptr_t)0xFFFu;
             if (next <= cursor) {
-                return end;
+                return;
             }
             cursor = next;
             continue;
@@ -424,23 +418,19 @@ static uintptr_t scan_header_bytes(uintptr_t cursor, uintptr_t end, DWORD starte
                 }
                 consider_pointers(pointers);
                 if (g_table_count >= MAX_TABLES) {
-                    return end;
+                    return;
                 }
             }
         }
         cursor += want;
     }
-    return cursor;
 }
 
-static uintptr_t scan_pointer_bytes(uintptr_t cursor, uintptr_t end, DWORD started) {
+static void scan_pointer_bytes(uintptr_t cursor, uintptr_t end) {
     unsigned char buf[SCAN_CHUNK];
     while (range_fits(cursor, end, 4) && g_table_count < MAX_TABLES) {
         size_t want = (size_t)(end - cursor);
         size_t offset;
-        if (scan_budget_gone(started)) {
-            return cursor;
-        }
         if (want > SCAN_CHUNK) {
             want = SCAN_CHUNK;
         }
@@ -448,7 +438,7 @@ static uintptr_t scan_pointer_bytes(uintptr_t cursor, uintptr_t end, DWORD start
         if (want < 4 || !safe_copy(cursor, buf, want)) {
             uintptr_t next = (cursor + 0x1000u) & ~(uintptr_t)0xFFFu;
             if (next <= cursor) {
-                return end;
+                return;
             }
             cursor = next;
             continue;
@@ -464,12 +454,11 @@ static uintptr_t scan_pointer_bytes(uintptr_t cursor, uintptr_t end, DWORD start
             }
             consider_pointers(cursor + offset);
             if (g_table_count >= MAX_TABLES) {
-                return end;
+                return;
             }
         }
         cursor += want;
     }
-    return cursor;
 }
 
 static void finish_scan_pass(void) {
@@ -484,9 +473,10 @@ static void finish_scan_pass(void) {
         g_scan_phase = 0;
     }
     g_scan_addr = 0x10000;
-    if (g_masks_ready) {
+    if (g_masks_ready && g_table_count == g_tables_at_pass) {
         g_scan_done = 1;
     }
+    g_tables_at_pass = g_table_count;
     if (g_table_count == 0) {
         if (!g_logged_scan || g_scan_length_hits != g_logged_hits || g_scan_best_matches != g_logged_matches) {
             snprintf(line, sizeof(line),
@@ -535,18 +525,10 @@ static void scan_key_tables(void) {
             info.RegionSize >= 16) {
             cursor = (cursor + 3u) & ~(uintptr_t)3u;
             if (g_scan_phase == 0) {
-                cursor = scan_header_bytes(cursor, end, started);
+                scan_header_bytes(cursor, end);
             } else if (info.Type == MEM_PRIVATE) {
-                cursor = scan_pointer_bytes(cursor, end, started);
-            } else {
-                cursor = end;
+                scan_pointer_bytes(cursor, end);
             }
-        } else {
-            cursor = end;
-        }
-        if (cursor < end) {
-            g_scan_addr = cursor;
-            return;
         }
         if (end <= g_scan_addr) {
             finish_scan_pass();
@@ -606,10 +588,6 @@ static void scan_pad_tables(void) {
             cursor = (cursor + 3u) & ~(uintptr_t)3u;
             while (range_fits(cursor, end, bytes) && g_pad_count < MAX_PAD_TABLES) {
                 uint32_t setting[PAD_SETTING_COUNT];
-                if (scan_budget_gone(started)) {
-                    g_pad_addr = cursor;
-                    return;
-                }
                 if (!safe_copy(cursor, setting, sizeof(setting))) {
                     break;
                 }
@@ -633,7 +611,9 @@ static void scan_pad_tables(void) {
 static void apply_all(const PadConfig *cfg) {
     int i;
     for (i = 0; i < g_table_count; i++) {
-        if (!table_objects_unchanged(&g_tables[i])) {
+        if (!key_table_valid(&g_mem, g_tables[i].pointers, &g_tables[i].layout) ||
+            !table_objects_are_private(g_tables[i].pointers, &g_tables[i].layout) ||
+            !table_objects_unchanged(&g_tables[i])) {
             if (!g_tables[i].logged_stale) {
                 char line[96];
                 snprintf(line, sizeof(line), "action table %d changed, leaving it alone", i);
@@ -679,9 +659,6 @@ static void discover(void) {
             log_line(line);
             break;
         }
-        if (g_masks_ready) {
-            g_scan_done = 1;
-        }
         if (!g_masks_ready && !g_logged_learn) {
             snprintf(line, sizeof(line), "found %d action tables but could not learn button masks", g_table_count);
             log_line(line);
@@ -712,8 +689,8 @@ void gamehook_tick(void) {
             snprintf(line, sizeof(line), "found %d pad setting tables", g_pad_count);
             log_line(line);
             g_logged_pads = 1;
-            apply_all(&cfg);
         }
+        apply_all(&cfg);
     } else {
         char line[220];
         if (g_scan_lines < 8 &&
@@ -756,9 +733,6 @@ void gamehook_set_config(const PadConfig *cfg) {
     }
     EnterCriticalSection(&g_lock);
     g_cfg = *cfg;
-    if (g_masks_ready) {
-        apply_all(&g_cfg);
-    }
     LeaveCriticalSection(&g_lock);
 }
 
