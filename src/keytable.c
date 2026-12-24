@@ -283,7 +283,7 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
         uint32_t object = 0;
         KeyEntrySnap snap;
         KeyEntrySnap next;
-        if (kb < 0 || kb >= KEY_TABLE_LEN || pad_chord_is_keep(bind->chord[0])) {
+        if (kb < 0 || kb >= KEY_TABLE_LEN) {
             continue;
         }
         if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
@@ -291,6 +291,15 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
         }
         if (!key_read_entry(mem, object, layout, &snap)) {
             return 0;
+        }
+        if (pad_chord_is_keep(bind->chord[0])) {
+            if (original && (snap.flag != original[kb].flag || snap.pad != original[kb].pad ||
+                             snap.pad2 != original[kb].pad2)) {
+                if (!write_entry(mem, object, layout, &original[kb])) {
+                    return 0;
+                }
+            }
+            continue;
         }
         next = snap;
         next.pad = pad_chord_mask(bind->chord[0], masks);
@@ -352,7 +361,7 @@ int pad_setting_matches(const uint32_t *setting, const KeyMasks *masks) {
     return 1;
 }
 
-int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig *cfg) {
+int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig *cfg, const uint32_t *original) {
     int action;
     if (!setting || !masks || !cfg) {
         return 0;
@@ -360,7 +369,13 @@ int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig 
     for (action = 0; action < PAD_ACT_COUNT; action++) {
         int slot = pad_action_pad_btn(action);
         uint32_t mask;
-        if (slot < 0 || slot >= PAD_SETTING_COUNT || pad_chord_is_keep(cfg->bind[action].chord[0])) {
+        if (slot < 0 || slot >= PAD_SETTING_COUNT) {
+            continue;
+        }
+        if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            if (original) {
+                setting[slot] = original[slot];
+            }
             continue;
         }
         if (!cfg->enabled) {

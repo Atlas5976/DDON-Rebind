@@ -15,12 +15,16 @@ typedef struct FoundTable {
     KeyLayout layout;
     uint32_t objects[KEY_TABLE_LEN];
     KeyEntrySnap original[KEY_TABLE_LEN];
+    KeyEntrySnap written[KEY_TABLE_LEN];
+    uint8_t wrote[KEY_TABLE_LEN];
     int logged_stale;
 } FoundTable;
 
 typedef struct FoundPad {
     uintptr_t setting;
     uint32_t original[PAD_SETTING_COUNT];
+    uint32_t written[PAD_SETTING_COUNT];
+    uint8_t wrote[PAD_SETTING_COUNT];
 } FoundPad;
 
 static PadConfig g_cfg;
@@ -248,6 +252,7 @@ static int table_objects_unchanged(const FoundTable *table) {
 static void snapshot_table(FoundTable *table) {
     int kb;
     table->logged_stale = 0;
+    memset(table->wrote, 0, sizeof(table->wrote));
     for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
         uint32_t object = 0;
         table->objects[kb] = 0;
@@ -630,6 +635,95 @@ static void scan_pad_tables(void) {
     }
 }
 
+static int snap_equal(const KeyEntrySnap *left, const KeyEntrySnap *right) {
+    return left->flag == right->flag && left->pad == right->pad && left->pad2 == right->pad2;
+}
+
+static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
+    int action;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        int kb = pad_action_kb(action);
+        uint32_t object = 0;
+        KeyEntrySnap live;
+        if (kb < 0 || kb >= KEY_TABLE_LEN || !pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            continue;
+        }
+        if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
+            continue;
+        }
+        if (!key_read_entry(&g_mem, object, &table->layout, &live)) {
+            continue;
+        }
+        if (!table->wrote[kb]) {
+            if (!snap_equal(&live, &table->original[kb])) {
+                table->original[kb] = live;
+            }
+            continue;
+        }
+        if (!snap_equal(&live, &table->written[kb]) && !snap_equal(&live, &table->original[kb])) {
+            table->original[kb] = live;
+            table->wrote[kb] = 0;
+        }
+    }
+}
+
+static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
+    int action;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        int kb = pad_action_kb(action);
+        uint32_t object = 0;
+        if (kb < 0 || kb >= KEY_TABLE_LEN) {
+            continue;
+        }
+        if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            table->wrote[kb] = 0;
+            continue;
+        }
+        if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
+            continue;
+        }
+        if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
+            table->wrote[kb] = 1;
+        }
+    }
+}
+
+static void refresh_pad_defaults(FoundPad *pad, const uint32_t *setting, const PadConfig *cfg) {
+    int action;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        int slot = pad_action_pad_btn(action);
+        if (slot < 0 || slot >= PAD_SETTING_COUNT || !pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            continue;
+        }
+        if (!pad->wrote[slot]) {
+            if (setting[slot] != pad->original[slot]) {
+                pad->original[slot] = setting[slot];
+            }
+            continue;
+        }
+        if (setting[slot] != pad->written[slot] && setting[slot] != pad->original[slot]) {
+            pad->original[slot] = setting[slot];
+            pad->wrote[slot] = 0;
+        }
+    }
+}
+
+static void remember_pad_writes(FoundPad *pad, const uint32_t *setting, const PadConfig *cfg) {
+    int action;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        int slot = pad_action_pad_btn(action);
+        if (slot < 0 || slot >= PAD_SETTING_COUNT) {
+            continue;
+        }
+        if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            pad->wrote[slot] = 0;
+            continue;
+        }
+        pad->written[slot] = setting[slot];
+        pad->wrote[slot] = 1;
+    }
+}
+
 static void apply_all(const PadConfig *cfg) {
     int i;
     for (i = 0; i < g_table_count; i++) {
@@ -644,7 +738,9 @@ static void apply_all(const PadConfig *cfg) {
             }
             continue;
         }
+        refresh_table_defaults(&g_tables[i], cfg);
         key_apply_table(&g_mem, g_tables[i].pointers, &g_tables[i].layout, &g_masks, cfg, g_tables[i].original);
+        remember_table_writes(&g_tables[i], cfg);
     }
     for (i = 0; i < g_pad_count; i++) {
         uint32_t setting[PAD_SETTING_COUNT];
@@ -655,7 +751,9 @@ static void apply_all(const PadConfig *cfg) {
             mem_write(NULL, g_pads[i].setting, g_pads[i].original, sizeof(g_pads[i].original));
             continue;
         }
-        pad_setting_apply(setting, &g_masks, cfg);
+        refresh_pad_defaults(&g_pads[i], setting, cfg);
+        pad_setting_apply(setting, &g_masks, cfg, g_pads[i].original);
+        remember_pad_writes(&g_pads[i], setting, cfg);
         mem_write(NULL, g_pads[i].setting, setting, sizeof(setting));
     }
 }

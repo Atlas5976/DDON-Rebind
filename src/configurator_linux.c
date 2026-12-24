@@ -35,7 +35,7 @@ static void usage(void) {
             "  list             print the current actions\n"
             "  set ACTION CHORD bind one action, for example: set Confirm A\n"
             "  bind ACTION      wait for a controller button or chord\n"
-            "  keep ACTION      leave the game's own binding\n"
+            "  default ACTION   restore the binding the game ships with\n"
             "  unbind ACTION    clear the action\n"
             "  defaults         A jumps and confirms\n"
             "  game-layout      confirm on B, cancel on A\n");
@@ -305,7 +305,7 @@ static int wait_for_chord(PadChord *chord) {
 static void interactive(void) {
     char line[160];
     print_list();
-    printf("Commands: bind N, set N CHORD, keep N, unbind N, defaults, game-layout, save, quit\n");
+    printf("Commands: bind N, set N CHORD, default N, unbind N, defaults, game-layout, save, quit\n");
     while (printf("> "), fflush(stdout), fgets(line, sizeof(line), stdin)) {
         char cmd[32];
         char arg1[64];
@@ -344,7 +344,7 @@ static void interactive(void) {
             if (set_action(action, arg2)) {
                 printf("updated\n");
             }
-        } else if (strcmp(cmd, "keep") == 0 && n >= 2) {
+        } else if ((strcmp(cmd, "default") == 0 || strcmp(cmd, "keep") == 0) && n >= 2) {
             int action = parse_action(arg1);
             if (action >= 0) {
                 g_cfg.bind[action].chord[0].buttons = PAD_CHORD_KEEP;
@@ -425,14 +425,15 @@ int main(int argc, char **argv) {
         }
         return save_config() ? 0 : 1;
     }
-    if ((strcmp(command, "keep") == 0 || strcmp(command, "unbind") == 0) && argi + 1 < argc) {
+    if ((strcmp(command, "default") == 0 || strcmp(command, "keep") == 0 || strcmp(command, "unbind") == 0) &&
+        argi + 1 < argc) {
         int action = parse_action(argv[argi + 1]);
         if (action < 0) {
             fprintf(stderr, "unknown action\n");
             return 1;
         }
-        if (strcmp(command, "keep") == 0) {
-            g_cfg.bind[action].chord[0].buttons = PAD_CHORD_KEEP;
+        if (strcmp(command, "unbind") != 0) {
+            g_cfg.bind[action].chord[0].buttons = PAD_CHORD_DEFAULT;
         } else {
             memset(&g_cfg.bind[action], 0, sizeof(g_cfg.bind[action]));
         }

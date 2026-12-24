@@ -215,7 +215,7 @@ static void open_action_list(const PadConfig *cfg) {
     g_scroll = 0;
     g_have_prev = 0;
     g_listening_action = -1;
-    refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Keep. Cancel closes.");
+    refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Default. Cancel closes.");
 }
 
 static void close_action_list(const PadConfig *cfg) {
@@ -319,7 +319,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     }
     if ((clear_now && !clear_was && !keep_now) || (keep_now && !keep_was && !clear_now)) {
         PadChord chord;
-        const char *name = clear_now ? "None" : "Keep";
+        const char *name = clear_now ? "None" : "Default";
         chord.buttons = clear_now ? 0 : PAD_CHORD_KEEP;
         if (pad_runtime_bind_action(g_selected, chord)) {
             snprintf(status, sizeof(status), "%s is now %s.", pad_action_label(g_selected), name);
@@ -351,8 +351,8 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     }
 
     if (g_view.status[0] == 0 ||
-        strcmp(g_view.status, "Confirm binds. X sets None. Y sets Keep. Cancel closes.") == 0) {
-        refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Keep. Cancel closes.");
+        strcmp(g_view.status, "Confirm binds. X sets None. Y sets Default. Cancel closes.") == 0) {
+        refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Default. Cancel closes.");
     } else {
         refresh_view_locked(cfg, g_view.status);
     }

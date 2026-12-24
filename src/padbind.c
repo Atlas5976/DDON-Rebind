@@ -35,22 +35,22 @@ static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"Grab", "Grab item", 0x7E, -1, "B"},
     {"LightAttack", "Light attack", 0x0C, 0x1C, "X"},
     {"HeavyAttack", "Heavy attack", 0x0D, 0x1D, "Y"},
-    {"NormalSkill1", "Normal skill 1", 0x04, -1, "Keep"},
-    {"NormalSkill2", "Normal skill 2", 0x05, -1, "Keep"},
-    {"NormalSkill3", "Normal skill 3", 0x06, -1, "Keep"},
-    {"NormalSkill4", "Normal skill 4", 0x07, -1, "Keep"},
-    {"CustomSkill1", "Custom skill 1", 0x0E, -1, "Keep"},
-    {"CustomSkill2", "Custom skill 2", 0x0F, -1, "Keep"},
-    {"CustomSkill3", "Custom skill 3", 0x10, -1, "Keep"},
-    {"CustomSkill4", "Custom skill 4", 0x11, -1, "Keep"},
-    {"CustomSkillChange", "Custom skill change", 0x08, 0x34, "Keep"},
+    {"NormalSkill1", "Normal skill 1", 0x04, -1, "Default"},
+    {"NormalSkill2", "Normal skill 2", 0x05, -1, "Default"},
+    {"NormalSkill3", "Normal skill 3", 0x06, -1, "Default"},
+    {"NormalSkill4", "Normal skill 4", 0x07, -1, "Default"},
+    {"CustomSkill1", "Custom skill 1", 0x0E, -1, "Default"},
+    {"CustomSkill2", "Custom skill 2", 0x0F, -1, "Default"},
+    {"CustomSkill3", "Custom skill 3", 0x10, -1, "Default"},
+    {"CustomSkill4", "Custom skill 4", 0x11, -1, "Default"},
+    {"CustomSkillChange", "Custom skill change", 0x08, 0x34, "Default"},
     {"Guard", "Guard / weapon stance", 0x03, -1, "LB"},
     {"Dash", "Dash / sheathe", 0x21, 0x27, "LS"},
     {"CameraReset", "Camera reset", 0x0B, 0x28, "RS"},
     {"LockOn", "Lock on", 0x1B, 0x23, "RS"},
-    {"Shoot", "Shoot", 0x14, 0x2A, "Keep"},
-    {"Avoid", "Avoid", 0x18, -1, "Keep"},
-    {"Roll", "Roll", 0x58, -1, "Keep"},
+    {"Shoot", "Shoot", 0x14, 0x2A, "Default"},
+    {"Avoid", "Avoid", 0x18, -1, "Default"},
+    {"Roll", "Roll", 0x58, -1, "Default"},
     {"Menu", "Menu", 0x3D, 0x02, "Start"},
     {"Chat", "Chat", 0x39, 0x38, "Back"},
     {"MultiShortcut", "Multi shortcut", 0x37, 0x35, "LT"},
@@ -59,8 +59,8 @@ static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"DpadDown", "D-pad Down", 0x23, 0x31, "DpadDown"},
     {"DpadLeft", "D-pad Left", 0x24, 0x32, "DpadLeft"},
     {"DpadRight", "D-pad Right", 0x25, 0x33, "DpadRight"},
-    {"MainWeapon", "Main weapon", 0x09, 0x21, "Keep"},
-    {"SubWeapon", "Sub weapon", 0x0A, 0x22, "Keep"}
+    {"MainWeapon", "Main weapon", 0x09, 0x21, "Default"},
+    {"SubWeapon", "Sub weapon", 0x0A, 0x22, "Default"}
 };
 
 static const char *const k_button_keys[PAD_BTN_COUNT] = {
@@ -224,8 +224,8 @@ int pad_chord_parse(const char *text, PadChord *chord) {
         chord->buttons = 0;
         return 1;
     }
-    if (ieq(buf, "Keep") || ieq(buf, "Game")) {
-        chord->buttons = PAD_CHORD_KEEP;
+    if (ieq(buf, "Default") || ieq(buf, "Keep") || ieq(buf, "Game")) {
+        chord->buttons = PAD_CHORD_DEFAULT;
         return 1;
     }
 
@@ -267,7 +267,7 @@ void pad_chord_format(PadChord chord, char *out, int out_size) {
     }
     out[0] = 0;
     if (pad_chord_is_keep(chord)) {
-        snprintf(out, (size_t)out_size, "Keep");
+        snprintf(out, (size_t)out_size, "Default");
         return;
     }
     if (chord.buttons == 0) {

@@ -209,7 +209,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
             16, 56, 520, 420, hwnd, (HMENU)ID_LIST, NULL, NULL);
         CreateWindowA("BUTTON", "Bind selected", WS_CHILD | WS_VISIBLE, 552, 56, 170, 28, hwnd, (HMENU)ID_BIND, NULL, NULL);
         CreateWindowA("BUTTON", "Unbind selected", WS_CHILD | WS_VISIBLE, 552, 92, 170, 28, hwnd, (HMENU)ID_CLEAR, NULL, NULL);
-        CreateWindowA("BUTTON", "Leave game default", WS_CHILD | WS_VISIBLE, 552, 128, 170, 28, hwnd, (HMENU)ID_KEEP, NULL, NULL);
+        CreateWindowA("BUTTON", "Restore game default", WS_CHILD | WS_VISIBLE, 552, 128, 170, 28, hwnd, (HMENU)ID_KEEP, NULL, NULL);
         CreateWindowA("BUTTON", "A jumps and confirms", WS_CHILD | WS_VISIBLE, 552, 176, 170, 28, hwnd, (HMENU)ID_DEFAULT, NULL, NULL);
         CreateWindowA("BUTTON", "Game button layout", WS_CHILD | WS_VISIBLE, 552, 212, 170, 28, hwnd, (HMENU)ID_GAME, NULL, NULL);
         CreateWindowA("BUTTON", "Save bindings", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 552, 260, 170, 32, hwnd, (HMENU)ID_SAVE, NULL, NULL);

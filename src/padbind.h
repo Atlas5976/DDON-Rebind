@@ -67,9 +67,10 @@ enum {
 };
 
 #define PAD_CHORD_KEEP 0xFFFFu
+#define PAD_CHORD_DEFAULT PAD_CHORD_KEEP
 
 typedef struct PadChord {
-    uint16_t buttons; /* bit N is BTN_*. PAD_CHORD_KEEP leaves the game binding alone. */
+    uint16_t buttons; /* bit N is BTN_*. PAD_CHORD_DEFAULT restores the game's shipped binding. */
 } PadChord;
 
 typedef struct PadBind {

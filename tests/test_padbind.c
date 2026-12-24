@@ -76,7 +76,10 @@ int main(void) {
     expect(cfg.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_A), "jump defaults to A");
     expect(cfg.bind[ACT_CONFIRM].chord[0].buttons == pad_button_bit(BTN_A), "confirm defaults to A");
     expect(cfg.bind[ACT_CANCEL].chord[0].buttons == pad_button_bit(BTN_B), "cancel defaults to B");
-    expect(pad_chord_is_keep(cfg.bind[ACT_CUSTOM1].chord[0]), "custom skills stay on the game binding");
+    expect(pad_chord_is_keep(cfg.bind[ACT_CUSTOM1].chord[0]), "custom skills start on the game default");
+    expect(pad_chord_parse("Keep", &chord) && pad_chord_is_keep(chord), "older Keep entries still load");
+    pad_chord_format(chord, text, (int)sizeof(text));
+    expect(strcmp(text, "Default") == 0, "Keep is shown as Default");
 
     memset(&state, 0, sizeof(state));
     state.buttons = 0x1000;
@@ -181,6 +184,7 @@ int main(void) {
         put_u32(fake.bytes, OBJS + 0x43 * KEY_OBJECT_SIZE + 16, 0x0800); /* RT */
         put_u32(fake.bytes, OBJS + 0x3D * KEY_OBJECT_SIZE + 16, 0x0010); /* start */
         put_u32(fake.bytes, OBJS + 0x50 * KEY_OBJECT_SIZE + 16, 0x0020); /* back */
+        put_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16, 0x2000); /* grab B */
 
         expect(key_table_valid(&mem, PTRS, &layout), "fabricated key table validates");
         fake.bytes[OBJS + 5 * KEY_OBJECT_SIZE + 5] = 9;
@@ -223,9 +227,17 @@ int main(void) {
                    g_write_addrs[1] == OBJS + 0x7E * KEY_OBJECT_SIZE + 20 &&
                    g_write_addrs[2] == OBJS + 0x7E * KEY_OBJECT_SIZE + 12,
                "grab writes the LT mask before the valid bit");
+        cfg.bind[ACT_GRAB].chord[0].buttons = PAD_CHORD_DEFAULT;
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can return to the game default");
+        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores grab to B");
+        cfg.bind[ACT_CONFIRM].chord[0].buttons = PAD_CHORD_DEFAULT;
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "confirm can return to the game default");
+        expect(get_u32(fake.bytes, OBJS + 0x3C * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores confirm to B");
+        cfg.bind[ACT_CONFIRM].chord[0].buttons = pad_button_bit(BTN_A);
 
         {
             uint32_t setting[PAD_SETTING_COUNT];
+            uint32_t original_setting[PAD_SETTING_COUNT];
             memset(setting, 0, sizeof(setting));
             setting[0x1B] = 0x1000;
             setting[0x00] = 0x2000;
@@ -233,8 +245,9 @@ int main(void) {
             setting[0x09] = 0x4000;
             setting[0x08] = 0x0100;
             setting[0x02] = 0x0010;
+            memcpy(original_setting, setting, sizeof(setting));
             expect(pad_setting_matches(setting, &masks), "pad setting table matches learned masks");
-            pad_setting_apply(setting, &masks, &cfg);
+            pad_setting_apply(setting, &masks, &cfg, original_setting);
             expect(setting[0x1B] == 0x1000, "stage jump stays on A");
             expect(setting[0x00] == 0x1000, "menu confirm moves to A");
             expect(setting[0x01] == 0x2000, "menu cancel moves to B");

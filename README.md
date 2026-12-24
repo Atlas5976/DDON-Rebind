@@ -79,7 +79,7 @@ Bind actions on Linux with the native tool, from the game folder:
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
 3. Select an action. Confirm starts a 5 second listen for the controller the game is using.
 4. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Grab item is now LT`.
-5. X sets the highlighted action to None, which unbinds it. Y sets it to Keep, which leaves the game's own binding.
+5. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
 6. Cancel closes the menu.
 
 ## Bind actions
@@ -89,10 +89,10 @@ Bind actions on Linux with the native tool, from the game folder:
 3. Select an action, choose **Bind selected**, then press a button.
 4. For a combination, hold LB, RB, LT, RT, LS, or RS, then press the other button. Custom skills use that form, for example `LB+X`.
 5. **A jumps and confirms** restores the shipped layout. **Game button layout** puts confirm back on B and cancel on A.
-6. **Leave game default** keeps the binding the client already has for that action. Custom skills start that way, because their usual chords differ by job.
+6. **Restore game default** puts that action back on the binding the client ships with. Custom skills start that way, because their usual chords differ by job.
 7. Save. If the game is already running, it reloads the file and writes the action tables again.
 
-`Keep` in the ini means the same thing. `None` unbinds the action. A second binding can follow a bar, such as `Jump=A|LB+A`.
+`Default` in the ini means the same thing. An older `Keep` entry still loads as Default. `None` unbinds the action. A second binding can follow a bar, such as `Jump=A|LB+A`.
 
 The game checks a combination as held modifiers plus the action button. Two face buttons together are not a combination the client can require, so the binder records one action button and any modifiers held with it.
 

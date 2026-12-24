@@ -107,7 +107,7 @@ int pad_config_save(const char *path, const PadConfig *cfg) {
     }
     fprintf(file, "; Dragon's Dogma Online action bindings\r\n");
     fprintf(file, "; Each line is one game action. Use a button, or a chord such as LB+X.\r\n");
-    fprintf(file, "; Keep leaves the game's own binding for that action. None unbinds it.\r\n");
+    fprintf(file, "; Default restores the binding the game ships with. None unbinds it.\r\n");
     fprintf(file, "; A second binding can follow a bar, for example Jump=A|LB+A.\r\n\r\n");
     fprintf(file, "[PadBind]\r\n");
     fprintf(file, "Enabled=%d\r\n", cfg->enabled ? 1 : 0);
