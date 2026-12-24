@@ -1,0 +1,8 @@
+build/
+*.o
+*.exe
+*.dll
+*.asi
+!dist/*.dll
+!dist/*.asi
+!dist/*.exe

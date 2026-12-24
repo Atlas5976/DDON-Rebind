@@ -1,0 +1,15 @@
+#ifndef PADBIND_RUNTIME_H
+#define PADBIND_RUNTIME_H
+
+#include <windows.h>
+#include <xinput.h>
+
+#include "padbind.h"
+
+void pad_runtime_init(HMODULE module);
+void pad_runtime_reload(void);
+const PadConfig *pad_runtime_config(void);
+void pad_runtime_apply_state(XINPUT_STATE *state);
+int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke);
+
+#endif
