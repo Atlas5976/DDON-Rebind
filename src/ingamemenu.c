@@ -526,10 +526,6 @@ static int input_captions_live(void) {
                                     (int)(sizeof(k_calibration_captions) / sizeof(k_calibration_captions[0])));
     int input = captions_live(g_input_at, g_input_n, k_input_page_captions,
                               (int)(sizeof(k_input_page_captions) / sizeof(k_input_page_captions[0])));
-    if (captions_live(g_blocked_at, g_blocked_n, k_blocked_captions,
-                      (int)(sizeof(k_blocked_captions) / sizeof(k_blocked_captions[0])))) {
-        return 0;
-    }
     return input_page_open(calibration, input ? g_live_input_kinds : 0);
 }
 
@@ -707,8 +703,9 @@ static int scan_input_captions(void) {
         g_input_captions = input_page_open(g_seen_calibration, g_input_kinds);
         observe_menu_counts();
         keep_live_captions();
-        hidden = g_seen_blocked || menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) ||
-                 menu_is_open(DTI_CAL_MENU) || menu_is_open(DTI_CAL_GUI);
+        /* Calibration and Key Config resource strings stay loaded while Input is open. */
+        hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
+                 menu_is_open(DTI_CAL_GUI);
         if (hidden) {
             screen = SCREEN_BLOCKED;
         } else if (g_input_captions) {
@@ -718,8 +715,8 @@ static int scan_input_captions(void) {
         if (screen != g_last_screen || g_seen_calibration != g_last_calibration || g_seen_input_page != g_last_input) {
             char line[240];
             snprintf(line, sizeof(line),
-                     "menu markers calibration=%d input=%d kinds=%u rawcal=%d rawinput=%d keyconfig=%d calibration_menu=%d option=%d screen=%d pass=%d",
-                     g_seen_calibration, g_seen_input_page, g_input_kinds, g_raw_calibration, g_raw_input,
+                     "menu markers calibration=%d input=%d kinds=%u blocked=%d rawcal=%d rawinput=%d keyconfig=%d calibration_menu=%d option=%d screen=%d pass=%d",
+                     g_seen_calibration, g_seen_input_page, g_input_kinds, g_seen_blocked, g_raw_calibration, g_raw_input,
                      g_menu_count[DTI_KEY_MENU] + g_menu_count[DTI_KEY_GUI],
                      g_menu_count[DTI_CAL_MENU] + g_menu_count[DTI_CAL_GUI], g_menu_count[DTI_OPTION], screen,
                      g_scan_passes);
@@ -1541,7 +1538,7 @@ static DWORD WINAPI menu_thread(LPVOID param) {
             int found = scan_input_captions();
             if (g_input_screen && !input_captions_live()) {
                 found = SCREEN_NONE;
-            } else if (found < 0 && input_page_open(g_seen_calibration, g_input_kinds) && !g_seen_blocked) {
+            } else if (found < 0 && input_page_open(g_seen_calibration, g_input_kinds)) {
                 found = SCREEN_INPUT;
             }
             if (found >= 0) {
