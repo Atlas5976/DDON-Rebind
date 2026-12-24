@@ -30,7 +30,6 @@
 #define DTI_CAL_GUI 3
 #define DTI_OPTION 4
 #define DTI_COUNT 5
-#define MAX_MENU_REFS 192
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
 typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
@@ -120,9 +119,11 @@ static int g_menu_base[DTI_COUNT];
 static int g_menu_floor[DTI_COUNT];
 static int g_menu_saw_drop[DTI_COUNT];
 static int g_menu_seen;
-static uintptr_t g_menu_refs[DTI_COUNT][MAX_MENU_REFS];
-static int g_menu_ref_count[DTI_COUNT];
 static int g_input_captions;
+static uintptr_t g_calibration_at[8];
+static uintptr_t g_input_at[8];
+static int g_calibration_n;
+static int g_input_n;
 static int g_last_screen = SCREEN_SCANNING;
 
 static void log_line(const char *text) {
@@ -408,39 +409,75 @@ static void discover_menu_dtis(void) {
     }
 }
 
-static void note_captions(const unsigned char *buf, size_t want) {
+static void remember_caption(uintptr_t *slots, int *count, uintptr_t address) {
+    int i;
+    if (*count >= 8) {
+        return;
+    }
+    for (i = 0; i < *count; i++) {
+        if (slots[i] == address) {
+            return;
+        }
+    }
+    slots[(*count)++] = address;
+}
+
+static void note_captions(const unsigned char *buf, size_t want, uintptr_t at) {
     size_t i;
     for (i = 0; i + 1 < want; i++) {
         if (buf[i] < 0x80 && !caption_start(buf[i])) {
             continue;
         }
-        if (!g_seen_calibration &&
-            caption_in_list(buf, want, i, k_calibration_captions,
+        if (caption_in_list(buf, want, i, k_calibration_captions,
                             (int)(sizeof(k_calibration_captions) / sizeof(k_calibration_captions[0])))) {
             g_seen_calibration = 1;
+            remember_caption(g_calibration_at, &g_calibration_n, at + i);
         }
-        if (!g_seen_input_page &&
-            caption_in_list(buf, want, i, k_input_page_captions,
+        if (caption_in_list(buf, want, i, k_input_page_captions,
                             (int)(sizeof(k_input_page_captions) / sizeof(k_input_page_captions[0])))) {
             g_seen_input_page = 1;
-        }
-        if (g_seen_calibration && g_seen_input_page) {
-            break;
+            remember_caption(g_input_at, &g_input_n, at + i);
         }
     }
 }
 
-static void remember_menu_ref(int slot, uintptr_t address) {
-    int i;
-    if (g_menu_ref_count[slot] >= MAX_MENU_REFS) {
-        return;
+static int caption_address_live(uintptr_t address, const char *const *list, int count) {
+    unsigned char buf[96];
+    size_t i;
+    SIZE_T got = 0;
+    if (!address || !ReadProcessMemory(GetCurrentProcess(), (void *)address, buf, sizeof(buf), &got) || got < 8) {
+        return 0;
     }
-    for (i = 0; i < g_menu_ref_count[slot]; i++) {
-        if (g_menu_refs[slot][i] == address) {
-            return;
+    for (i = 0; i < (size_t)count; i++) {
+        if (match_ascii(buf, got, 0, list[i]) || match_wide_utf8(buf, got, 0, list[i])) {
+            return 1;
         }
     }
-    g_menu_refs[slot][g_menu_ref_count[slot]++] = address;
+    return 0;
+}
+
+static int input_captions_live(void) {
+    int i;
+    int calibration = 0;
+    int input = 0;
+    if (g_calibration_n == 0 || g_input_n == 0) {
+        return 0;
+    }
+    for (i = 0; i < g_calibration_n; i++) {
+        if (caption_address_live(g_calibration_at[i], k_calibration_captions,
+                                 (int)(sizeof(k_calibration_captions) / sizeof(k_calibration_captions[0])))) {
+            calibration = 1;
+            break;
+        }
+    }
+    for (i = 0; i < g_input_n; i++) {
+        if (caption_address_live(g_input_at[i], k_input_page_captions,
+                                 (int)(sizeof(k_input_page_captions) / sizeof(k_input_page_captions[0])))) {
+            input = 1;
+            break;
+        }
+    }
+    return calibration && input;
 }
 
 static void note_menu_objects(const unsigned char *buf, size_t want, uintptr_t at) {
@@ -458,36 +495,10 @@ static void note_menu_objects(const unsigned char *buf, size_t want, uintptr_t a
         for (slot = 0; slot < DTI_COUNT; slot++) {
             if (g_dti[slot] && value == (uint32_t)g_dti[slot]) {
                 g_menu_count[slot]++;
-                remember_menu_ref(slot, at + i);
             }
         }
     }
-}
-
-static int safe_menu_read(uintptr_t address, uint32_t *value) {
-    return ReadProcessMemory(GetCurrentProcess(), (void *)address, value, sizeof(*value), NULL) != 0;
-}
-
-static void recount_menu_refs(void) {
-    int slot;
-    int index;
-    if (!g_dti_ready) {
-        return;
-    }
-    for (slot = 0; slot < DTI_COUNT; slot++) {
-        int live = 0;
-        if (!g_dti[slot] || g_menu_ref_count[slot] == 0) {
-            continue;
-        }
-        for (index = 0; index < g_menu_ref_count[slot]; index++) {
-            uint32_t value = 0;
-            if (safe_menu_read(g_menu_refs[slot][index], &value) && value == (uint32_t)g_dti[slot]) {
-                g_menu_refs[slot][live++] = g_menu_refs[slot][index];
-            }
-        }
-        g_menu_ref_count[slot] = live;
-        g_menu_count[slot] = live;
-    }
+    (void)at;
 }
 
 static void observe_menu_counts(void) {
@@ -518,18 +529,6 @@ static int menu_is_open(int slot) {
         return g_menu_count[slot] > g_menu_floor[slot];
     }
     return g_menu_count[slot] > g_menu_base[slot];
-}
-
-static int option_menu_open(void) {
-    if (!g_dti[DTI_OPTION]) {
-        return 1;
-    }
-    if (menu_is_open(DTI_OPTION)) {
-        return 1;
-    }
-    /* The first sample can land while Options is already open. Until that count drops, keep the entry with the Input page. */
-    return !g_menu_saw_drop[DTI_OPTION] && g_menu_count[DTI_OPTION] > 0 &&
-           g_menu_count[DTI_OPTION] >= g_menu_peak[DTI_OPTION];
 }
 
 /* Input page is Calibration plus another Input label. Key Config and Calibration hide only while those menus are live. */
@@ -587,7 +586,7 @@ static int scan_input_captions(void) {
                 if (!ReadProcessMemory(GetCurrentProcess(), (void *)at, buf, want, NULL)) {
                     break;
                 }
-                note_captions(buf, want);
+                note_captions(buf, want, at);
                 note_menu_objects(buf, want, at);
                 if (want < sizeof(buf)) {
                     break;
@@ -604,14 +603,14 @@ static int scan_input_captions(void) {
     if (g_scan_addr >= limit) {
         int screen = SCREEN_NONE;
         int hidden;
-        recount_menu_refs();
-        observe_menu_counts();
+        /* The real Input page can show these captions while the Options type count stays 0. */
         g_input_captions = g_seen_calibration && g_seen_input_page;
+        observe_menu_counts();
         hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
                  menu_is_open(DTI_CAL_GUI);
         if (hidden) {
             screen = SCREEN_BLOCKED;
-        } else if (g_input_captions && option_menu_open()) {
+        } else if (g_input_captions) {
             screen = SCREEN_INPUT;
         }
         if (screen != g_last_screen) {
@@ -1429,17 +1428,8 @@ static DWORD WINAPI menu_thread(LPVOID param) {
         }
         {
             int found = scan_input_captions();
-            if (found < 0 && g_menu_seen) {
-                recount_menu_refs();
-                observe_menu_counts();
-                if (menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
-                    menu_is_open(DTI_CAL_GUI)) {
-                    found = SCREEN_BLOCKED;
-                } else if (g_input_captions && option_menu_open()) {
-                    found = SCREEN_INPUT;
-                } else {
-                    found = SCREEN_NONE;
-                }
+            if (found < 0 && g_input_screen && !input_captions_live()) {
+                found = SCREEN_NONE;
             }
             if (found >= 0) {
                 EnterCriticalSection(&g_lock);
