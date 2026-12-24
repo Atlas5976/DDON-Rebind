@@ -77,9 +77,10 @@ Bind actions on Linux with the native tool, from the game folder:
 
 1. Press Back and the right stick together, or press Insert.
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
-3. Select an action. The menu waits 5 seconds for the controller the game is using.
+3. Select an action. Confirm starts a 5 second listen for the controller the game is using.
 4. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Grab item is now LT`.
-5. Cancel returns to the action list, and Cancel again closes the menu.
+5. X sets the highlighted action to None, which unbinds it. Y sets it to Keep, which leaves the game's own binding.
+6. Cancel closes the menu.
 
 ## Bind actions
 
@@ -95,7 +96,7 @@ Bind actions on Linux with the native tool, from the game folder:
 
 The game checks a combination as held modifiers plus the action button. Two face buttons together are not a combination the client can require, so the binder records one action button and any modifiers held with it.
 
-Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should show `worker started`, then `scanning for the game action tables`, then `action bindings applied`. On System Config > Input it should also show `input calibration row found` and `controller actions entry drawn`. The tables appear after the client finishes loading its key preset, so `waiting for the game action tables` can appear until that load finishes. Each accepted table is logged as `action table`. A candidate whose objects are not live key-custom objects is logged as rejected and is left unchanged. A `scanning at=` line means the search is still moving through memory. If the log stops at `addon loaded`, the worker thread did not start.
+Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should show `worker started`, then `scanning for the game action tables`, then `action bindings applied`. After Back and the right stick, or Insert, it should also show `controller actions menu opened` and `controller actions menu drawn`. The tables appear after the client finishes loading its key preset, so `waiting for the game action tables` can appear until that load finishes. Each accepted table is logged as `action table`. A candidate whose objects are not live key-custom objects is logged as rejected and is left unchanged. A `scanning at=` line means the search is still moving through memory. If the log stops at `addon loaded`, the worker thread did not start.
 
 ## Build
 

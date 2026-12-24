@@ -215,7 +215,7 @@ static void open_action_list(const PadConfig *cfg) {
     g_scroll = 0;
     g_have_prev = 0;
     g_listening_action = -1;
-    refresh_view_locked(cfg, "Select an action. Confirm listens for 5 seconds.");
+    refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Keep. Cancel closes.");
 }
 
 static void close_action_list(const PadConfig *cfg) {
@@ -235,6 +235,10 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     int cancel_was;
     int up_now;
     int down_now;
+    int clear_now;
+    int clear_was;
+    int keep_now;
+    int keep_was;
     char status[160];
     int escape_now = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
     int escape_pressed = escape_now && !g_escape_was;
@@ -303,9 +307,26 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     cancel_was = bind_is_down(cfg, ACT_CANCEL, BTN_B, &g_prev);
     up_now = (pad->buttons & XINPUT_GAMEPAD_DPAD_UP) || pad->ly > 16000;
     down_now = (pad->buttons & XINPUT_GAMEPAD_DPAD_DOWN) || pad->ly < -16000;
+    clear_now = (pad->buttons & XINPUT_GAMEPAD_X) != 0;
+    clear_was = (g_prev.buttons & XINPUT_GAMEPAD_X) != 0;
+    keep_now = (pad->buttons & XINPUT_GAMEPAD_Y) != 0;
+    keep_was = (g_prev.buttons & XINPUT_GAMEPAD_Y) != 0;
 
     if (cancel_now && !cancel_was) {
         close_action_list(cfg);
+        g_prev = *pad;
+        return;
+    }
+    if ((clear_now && !clear_was && !keep_now) || (keep_now && !keep_was && !clear_now)) {
+        PadChord chord;
+        const char *name = clear_now ? "None" : "Keep";
+        chord.buttons = clear_now ? 0 : PAD_CHORD_KEEP;
+        if (pad_runtime_bind_action(g_selected, chord)) {
+            snprintf(status, sizeof(status), "%s is now %s.", pad_action_label(g_selected), name);
+        } else {
+            snprintf(status, sizeof(status), "Could not save %s.", pad_action_label(g_selected));
+        }
+        refresh_view_locked(pad_runtime_config(), status);
         g_prev = *pad;
         return;
     }
@@ -329,8 +350,9 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         return;
     }
 
-    if (g_view.status[0] == 0 || strcmp(g_view.status, "Select an action. Confirm listens for 5 seconds.") == 0) {
-        refresh_view_locked(cfg, "Select an action. Confirm listens for 5 seconds.");
+    if (g_view.status[0] == 0 ||
+        strcmp(g_view.status, "Confirm binds. X sets None. Y sets Keep. Cancel closes.") == 0) {
+        refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Keep. Cancel closes.");
     } else {
         refresh_view_locked(cfg, g_view.status);
     }
