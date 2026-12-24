@@ -30,6 +30,7 @@
 #define DTI_CAL_GUI 3
 #define DTI_OPTION 4
 #define DTI_COUNT 5
+#define MAX_MENU_REFS 192
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
 typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
@@ -75,6 +76,7 @@ static DWORD g_repeat_tick;
 static int g_logged_screen;
 static int g_logged_miss;
 static int g_logged_draw;
+static int g_logged_hide;
 static int g_logged_blocked;
 static float g_entry_left;
 static float g_entry_top;
@@ -113,9 +115,14 @@ static int g_seen_input_page;
 static uintptr_t g_dti[DTI_COUNT];
 static int g_dti_ready;
 static int g_menu_count[DTI_COUNT];
+static int g_menu_peak[DTI_COUNT];
+static int g_menu_base[DTI_COUNT];
 static int g_menu_floor[DTI_COUNT];
-static int g_menu_floor_ready;
-static int g_option_count_live;
+static int g_menu_saw_drop[DTI_COUNT];
+static int g_menu_seen;
+static uintptr_t g_menu_refs[DTI_COUNT][MAX_MENU_REFS];
+static int g_menu_ref_count[DTI_COUNT];
+static int g_input_captions;
 static int g_last_screen = SCREEN_SCANNING;
 
 static void log_line(const char *text) {
@@ -423,6 +430,19 @@ static void note_captions(const unsigned char *buf, size_t want) {
     }
 }
 
+static void remember_menu_ref(int slot, uintptr_t address) {
+    int i;
+    if (g_menu_ref_count[slot] >= MAX_MENU_REFS) {
+        return;
+    }
+    for (i = 0; i < g_menu_ref_count[slot]; i++) {
+        if (g_menu_refs[slot][i] == address) {
+            return;
+        }
+    }
+    g_menu_refs[slot][g_menu_ref_count[slot]++] = address;
+}
+
 static void note_menu_objects(const unsigned char *buf, size_t want, uintptr_t at) {
     size_t i;
     int slot;
@@ -438,30 +458,78 @@ static void note_menu_objects(const unsigned char *buf, size_t want, uintptr_t a
         for (slot = 0; slot < DTI_COUNT; slot++) {
             if (g_dti[slot] && value == (uint32_t)g_dti[slot]) {
                 g_menu_count[slot]++;
+                remember_menu_ref(slot, at + i);
             }
         }
     }
-    (void)at;
+}
+
+static int safe_menu_read(uintptr_t address, uint32_t *value) {
+    return ReadProcessMemory(GetCurrentProcess(), (void *)address, value, sizeof(*value), NULL) != 0;
+}
+
+static void recount_menu_refs(void) {
+    int slot;
+    int index;
+    if (!g_dti_ready) {
+        return;
+    }
+    for (slot = 0; slot < DTI_COUNT; slot++) {
+        int live = 0;
+        if (!g_dti[slot] || g_menu_ref_count[slot] == 0) {
+            continue;
+        }
+        for (index = 0; index < g_menu_ref_count[slot]; index++) {
+            uint32_t value = 0;
+            if (safe_menu_read(g_menu_refs[slot][index], &value) && value == (uint32_t)g_dti[slot]) {
+                g_menu_refs[slot][live++] = g_menu_refs[slot][index];
+            }
+        }
+        g_menu_ref_count[slot] = live;
+        g_menu_count[slot] = live;
+    }
+}
+
+static void observe_menu_counts(void) {
+    int slot;
+    for (slot = 0; slot < DTI_COUNT; slot++) {
+        if (!g_menu_seen) {
+            g_menu_base[slot] = g_menu_count[slot];
+            g_menu_floor[slot] = g_menu_count[slot];
+        }
+        if (g_menu_count[slot] > g_menu_peak[slot]) {
+            g_menu_peak[slot] = g_menu_count[slot];
+        }
+        if (g_menu_seen && g_menu_count[slot] < g_menu_peak[slot]) {
+            g_menu_saw_drop[slot] = 1;
+            if (g_menu_count[slot] < g_menu_floor[slot]) {
+                g_menu_floor[slot] = g_menu_count[slot];
+            }
+        }
+    }
+    g_menu_seen = 1;
 }
 
 static int menu_is_open(int slot) {
-    if (!g_menu_floor_ready || !g_dti[slot]) {
+    if (!g_dti[slot] || !g_menu_seen) {
         return 0;
     }
-    return g_menu_count[slot] > g_menu_floor[slot];
+    if (g_menu_saw_drop[slot]) {
+        return g_menu_count[slot] > g_menu_floor[slot];
+    }
+    return g_menu_count[slot] > g_menu_base[slot];
 }
 
-static void remember_menu_floor(void) {
-    int slot;
-    for (slot = 0; slot < DTI_COUNT; slot++) {
-        if (!g_menu_floor_ready || g_menu_count[slot] < g_menu_floor[slot]) {
-            g_menu_floor[slot] = g_menu_count[slot];
-        }
+static int option_menu_open(void) {
+    if (!g_dti[DTI_OPTION]) {
+        return 1;
     }
-    g_menu_floor_ready = 1;
     if (menu_is_open(DTI_OPTION)) {
-        g_option_count_live = 1;
+        return 1;
     }
+    /* The first sample can land while Options is already open. Until that count drops, keep the entry with the Input page. */
+    return !g_menu_saw_drop[DTI_OPTION] && g_menu_count[DTI_OPTION] > 0 &&
+           g_menu_count[DTI_OPTION] >= g_menu_peak[DTI_OPTION];
 }
 
 /* Input page is Calibration plus another Input label. Key Config and Calibration hide only while those menus are live. */
@@ -535,14 +603,15 @@ static int scan_input_captions(void) {
     }
     if (g_scan_addr >= limit) {
         int screen = SCREEN_NONE;
-        int hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
-                     menu_is_open(DTI_CAL_GUI);
-        remember_menu_floor();
+        int hidden;
+        recount_menu_refs();
+        observe_menu_counts();
+        g_input_captions = g_seen_calibration && g_seen_input_page;
         hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
                  menu_is_open(DTI_CAL_GUI);
         if (hidden) {
             screen = SCREEN_BLOCKED;
-        } else if (g_seen_calibration && g_seen_input_page && (!g_option_count_live || menu_is_open(DTI_OPTION))) {
+        } else if (g_input_captions && option_menu_open()) {
             screen = SCREEN_INPUT;
         }
         if (screen != g_last_screen) {
@@ -1069,9 +1138,18 @@ static void draw_if_visible(IDirect3DDevice9 *device) {
     EnterCriticalSection(&g_lock);
     visible = g_view.visible;
     LeaveCriticalSection(&g_lock);
-    if (!device || !visible || g_drew_frame) {
+    if (!visible) {
+        if (g_logged_draw && !g_logged_hide) {
+            log_line("controller actions entry hidden");
+            g_logged_hide = 1;
+        }
+        g_logged_draw = 0;
         return;
     }
+    if (!device || g_drew_frame) {
+        return;
+    }
+    g_logged_hide = 0;
     {
         D3DDEVICE_CREATION_PARAMETERS created;
         if (SUCCEEDED(IDirect3DDevice9_GetCreationParameters(device, &created))) {
@@ -1351,6 +1429,18 @@ static DWORD WINAPI menu_thread(LPVOID param) {
         }
         {
             int found = scan_input_captions();
+            if (found < 0 && g_menu_seen) {
+                recount_menu_refs();
+                observe_menu_counts();
+                if (menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
+                    menu_is_open(DTI_CAL_GUI)) {
+                    found = SCREEN_BLOCKED;
+                } else if (g_input_captions && option_menu_open()) {
+                    found = SCREEN_INPUT;
+                } else {
+                    found = SCREEN_NONE;
+                }
+            }
             if (found >= 0) {
                 EnterCriticalSection(&g_lock);
                 if (found != SCREEN_INPUT) {
