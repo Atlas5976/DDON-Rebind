@@ -9,9 +9,6 @@
 
 #define MAX_TABLES 16
 #define MAX_PAD_TABLES 8
-#define MAX_VTABLES 4
-
-typedef uint32_t(__attribute__((thiscall)) *PadBtnFn)(void *self);
 
 typedef struct FoundTable {
     uintptr_t pointers;
@@ -24,14 +21,6 @@ typedef struct FoundPad {
     uint32_t original[PAD_SETTING_COUNT];
 } FoundPad;
 
-typedef struct FoundVtable {
-    uintptr_t vtable;
-    int decide_slot;
-    int cancel_slot;
-    PadBtnFn decide_fn;
-    PadBtnFn cancel_fn;
-} FoundVtable;
-
 static PadConfig g_cfg;
 static CRITICAL_SECTION g_lock;
 static int g_lock_ready;
@@ -42,12 +31,8 @@ static FoundTable g_tables[MAX_TABLES];
 static int g_table_count;
 static FoundPad g_pads[MAX_PAD_TABLES];
 static int g_pad_count;
-static FoundVtable g_vtables[MAX_VTABLES];
-static int g_vtable_count;
 static KeyMasks g_masks;
 static int g_masks_ready;
-static uint32_t g_decide_mask;
-static uint32_t g_cancel_mask;
 static int g_logged_wait;
 static int g_logged_ready;
 static int g_logged_scan;
@@ -67,6 +52,7 @@ static int g_logged_scanning;
 static DWORD g_scan_progress_tick;
 static uintptr_t g_pad_addr;
 static int g_logged_pad_scan;
+static int g_logged_pads;
 
 static int readable_protect(DWORD protect) {
     protect &= 0xFF;
@@ -513,161 +499,8 @@ static void scan_pad_tables(void) {
     }
 }
 
-static int executable_ptr(uintptr_t addr) {
-    MEMORY_BASIC_INFORMATION info;
-    DWORD protect;
-    if (!VirtualQuery((void *)addr, &info, sizeof(info)) || info.State != MEM_COMMIT) {
-        return 0;
-    }
-    protect = info.Protect & 0xFF;
-    return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
-           protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY;
-}
-
-static int short_getter(uintptr_t fn) {
-    unsigned char bytes[24];
-    int i;
-    if (!executable_ptr(fn) || !safe_copy(fn, bytes, sizeof(bytes))) {
-        return 0;
-    }
-    for (i = 0; i < (int)sizeof(bytes); i++) {
-        if (bytes[i] == 0xC3 || bytes[i] == 0xC2) {
-            return 1;
-        }
-        if (bytes[i] == 0xE8 || bytes[i] == 0xE9 || bytes[i] == 0xFF) {
-            return 0;
-        }
-    }
-    return 0;
-}
-
-static uint32_t call_getter(PadBtnFn fn, void *self) {
-    uint32_t value = 0;
-    if (!fn || !self) {
-        return 0;
-    }
-    value = fn(self);
-    return value;
-}
-
-static uint32_t __attribute__((thiscall)) hook_decide(void *self) {
-    (void)self;
-    return g_decide_mask;
-}
-
-static uint32_t __attribute__((thiscall)) hook_cancel(void *self) {
-    (void)self;
-    return g_cancel_mask;
-}
-
-static void hook_vtable(uintptr_t object, uint32_t decide_now, uint32_t cancel_now) {
-    uint32_t vtable = 0;
-    int slot;
-    int decide_slot = -1;
-    int cancel_slot = -1;
-    int i;
-    if (!mem_read(NULL, object, &vtable, sizeof(vtable)) || !executable_ptr(vtable)) {
-        return;
-    }
-    for (i = 0; i < g_vtable_count; i++) {
-        if (g_vtables[i].vtable == vtable) {
-            return;
-        }
-    }
-    if (g_vtable_count >= MAX_VTABLES || !region_readable(vtable, 48 * sizeof(uint32_t))) {
-        return;
-    }
-    for (slot = 0; slot < 40; slot++) {
-        uint32_t fn = 0;
-        uint32_t value;
-        if (!mem_read(NULL, (uintptr_t)vtable + (uintptr_t)slot * 4u, &fn, sizeof(fn))) {
-            break;
-        }
-        if (!short_getter(fn)) {
-            continue;
-        }
-        value = call_getter((PadBtnFn)(uintptr_t)fn, (void *)object);
-        if (value == decide_now && decide_slot < 0) {
-            decide_slot = slot;
-        } else if (value == cancel_now && cancel_slot < 0 && value != decide_now) {
-            cancel_slot = slot;
-        }
-    }
-    if (decide_slot < 0 || cancel_slot < 0) {
-        return;
-    }
-    g_vtables[g_vtable_count].vtable = vtable;
-    g_vtables[g_vtable_count].decide_slot = decide_slot;
-    g_vtables[g_vtable_count].cancel_slot = cancel_slot;
-    {
-        uint32_t decide_fn = 0;
-        uint32_t cancel_fn = 0;
-        uint32_t hook_decide_addr = (uint32_t)(uintptr_t)hook_decide;
-        uint32_t hook_cancel_addr = (uint32_t)(uintptr_t)hook_cancel;
-        mem_read(NULL, vtable + (uintptr_t)decide_slot * 4u, &decide_fn, 4);
-        mem_read(NULL, vtable + (uintptr_t)cancel_slot * 4u, &cancel_fn, 4);
-        g_vtables[g_vtable_count].decide_fn = (PadBtnFn)(uintptr_t)decide_fn;
-        g_vtables[g_vtable_count].cancel_fn = (PadBtnFn)(uintptr_t)cancel_fn;
-        mem_write(NULL, vtable + (uintptr_t)decide_slot * 4u, &hook_decide_addr, 4);
-        mem_write(NULL, vtable + (uintptr_t)cancel_slot * 4u, &hook_cancel_addr, 4);
-    }
-    g_vtable_count++;
-}
-
-static void find_decide_hooks(void) {
-    int i;
-    if (!g_masks_ready) {
-        return;
-    }
-    for (i = 0; i < g_pad_count; i++) {
-        uintptr_t setting = g_pads[i].setting;
-        uintptr_t cpad;
-        int delta;
-        uint32_t decide_now = g_pads[i].original[0];
-        uint32_t cancel_now = g_pads[i].original[1];
-        /* cPadInfo is 772 bytes and mPadSetting sits 236 bytes before the end. */
-        if (setting < 536) {
-            continue;
-        }
-        cpad = setting - 536;
-        for (delta = 0; delta <= 96; delta += 4) {
-            uintptr_t object;
-            if (cpad < (uintptr_t)(4216 + delta)) {
-                break;
-            }
-            object = cpad - (uintptr_t)(4216 + delta);
-            hook_vtable(object, decide_now, cancel_now);
-            if (g_vtable_count > 0) {
-                break;
-            }
-        }
-    }
-}
-
-static void refresh_override_masks(const PadConfig *cfg) {
-    if (!g_masks_ready) {
-        return;
-    }
-    if (!cfg->enabled) {
-        g_decide_mask = g_masks.button[BTN_B];
-        g_cancel_mask = g_masks.button[BTN_A];
-        if (g_pad_count > 0) {
-            g_decide_mask = g_pads[0].original[0];
-            g_cancel_mask = g_pads[0].original[1];
-        }
-        return;
-    }
-    if (!pad_chord_is_keep(cfg->bind[ACT_CONFIRM].chord[0])) {
-        g_decide_mask = pad_chord_mask(cfg->bind[ACT_CONFIRM].chord[0], &g_masks);
-    }
-    if (!pad_chord_is_keep(cfg->bind[ACT_CANCEL].chord[0])) {
-        g_cancel_mask = pad_chord_mask(cfg->bind[ACT_CANCEL].chord[0], &g_masks);
-    }
-}
-
 static void apply_all(const PadConfig *cfg) {
     int i;
-    refresh_override_masks(cfg);
     for (i = 0; i < g_table_count; i++) {
         if (!key_table_valid(&g_mem, g_tables[i].pointers, &g_tables[i].layout)) {
             continue;
@@ -735,12 +568,10 @@ void gamehook_tick(void) {
         if (g_pad_count == 0) {
             scan_pad_tables();
         }
-        if (g_pad_count > 0 && g_vtable_count == 0) {
+        if (g_pad_count > 0 && !g_logged_pads) {
             snprintf(line, sizeof(line), "found %d pad setting tables", g_pad_count);
             log_line(line);
-            find_decide_hooks();
-            snprintf(line, sizeof(line), "confirm hooks=%d", g_vtable_count);
-            log_line(line);
+            g_logged_pads = 1;
         }
         apply_all(&cfg);
     } else {
@@ -814,17 +645,10 @@ void gamehook_start(const char *log_path) {
 }
 
 void gamehook_stop(void) {
-    int i;
     g_stop = 1;
     if (g_thread) {
         WaitForSingleObject(g_thread, 1000);
         CloseHandle(g_thread);
         g_thread = NULL;
-    }
-    for (i = 0; i < g_vtable_count; i++) {
-        uint32_t decide = (uint32_t)(uintptr_t)g_vtables[i].decide_fn;
-        uint32_t cancel = (uint32_t)(uintptr_t)g_vtables[i].cancel_fn;
-        mem_write(NULL, g_vtables[i].vtable + (uintptr_t)g_vtables[i].decide_slot * 4u, &decide, 4);
-        mem_write(NULL, g_vtables[i].vtable + (uintptr_t)g_vtables[i].cancel_slot * 4u, &cancel, 4);
     }
 }
