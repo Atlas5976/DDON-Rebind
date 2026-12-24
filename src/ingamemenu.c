@@ -17,19 +17,6 @@
 #define MENU_ROWS 12
 #define PANEL_W 560
 #define PANEL_H 520
-#define ENTRY_W 460
-#define ENTRY_H 44
-#define SCAN_BUDGET_MS 40
-#define SCREEN_SCANNING -1
-#define SCREEN_NONE 0
-#define SCREEN_INPUT 1
-#define SCREEN_BLOCKED 2
-#define DTI_KEY_MENU 0
-#define DTI_KEY_GUI 1
-#define DTI_CAL_MENU 2
-#define DTI_CAL_GUI 3
-#define DTI_OPTION 4
-#define DTI_COUNT 5
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
 typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
@@ -64,7 +51,6 @@ static char g_log_path[MAX_PATH];
 static MenuView g_view;
 static int g_selected;
 static int g_scroll;
-static int g_input_screen;
 static int g_list_open;
 static int g_focused;
 static int g_listening_action = -1;
@@ -72,13 +58,7 @@ static PadCapture g_capture;
 static PadState g_prev;
 static int g_have_prev;
 static DWORD g_repeat_tick;
-static int g_logged_screen;
-static int g_logged_miss;
 static int g_logged_draw;
-static int g_logged_blocked;
-static float g_entry_left;
-static float g_entry_top;
-static int g_mouse_was;
 static HWND g_game_window;
 
 static EndSceneFn g_end_scene;
@@ -100,23 +80,9 @@ static GetDeviceDataFn g_get_device_data;
 static GetStateFn g_get_state;
 static HMODULE g_xinput;
 
-static const char *const k_calibration_captions[] = {"Calibration", "ボタンの配置", "キャリブレーション"};
-static const char *const k_input_page_captions[] = {"Cursor Speed", "カーソル速度", "Camera Speed",
-                                                    "マウスのカメラ回転速度", "Input Device", "操作デバイス",
-                                                    "Mouse & Keyboard Settings", "マウス・キーボード操作設定"};
-static const char *const k_dti_names[DTI_COUNT] = {"cMenuKeyConfig", "uGUIKeyConfig", "cMenuButtonCalibration",
-                                                  "uGUICalibration", "uGUIOption"};
-
-static uintptr_t g_scan_addr;
-static int g_seen_calibration;
-static int g_seen_input_page;
-static uintptr_t g_dti[DTI_COUNT];
-static int g_dti_ready;
-static int g_menu_count[DTI_COUNT];
-static int g_menu_floor[DTI_COUNT];
-static int g_menu_floor_ready;
-static int g_option_count_live;
-static int g_last_screen = SCREEN_SCANNING;
+static int g_insert_was;
+static int g_chord_was;
+static int g_escape_was;
 
 static void log_line(const char *text) {
     FILE *file;
@@ -132,8 +98,18 @@ static void log_line(const char *text) {
     fclose(file);
 }
 
+static int read_pad(PadState *state);
+
+static int chord_opens_menu(const PadState *pad) {
+    return pad && (pad->buttons & XINPUT_GAMEPAD_BACK) && (pad->buttons & XINPUT_GAMEPAD_RIGHT_THUMB);
+}
+
 int ingamemenu_captures_input(void) {
-    return g_capture_input != 0;
+    PadState pad;
+    if (g_capture_input) {
+        return 1;
+    }
+    return read_pad(&pad) && chord_opens_menu(&pad);
 }
 
 static int load_xinput(void) {
@@ -184,387 +160,6 @@ static int read_pad(PadState *state) {
     return 0;
 }
 
-static int region_readable(DWORD protect) {
-    protect &= 0xFF;
-    return protect == PAGE_READONLY || protect == PAGE_READWRITE || protect == PAGE_WRITECOPY ||
-           protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE ||
-           protect == PAGE_EXECUTE_WRITECOPY;
-}
-
-static int caption_boundary(unsigned char ch) {
-    return ch < 0x30 || (ch > 0x39 && ch < 0x41) || (ch > 0x5A && ch < 0x61) || ch > 0x7A;
-}
-
-static int caption_end(unsigned char ch) {
-    return ch == 0 || caption_boundary(ch);
-}
-
-static int match_ascii(const unsigned char *buf, size_t size, size_t at, const char *text) {
-    size_t n = strlen(text);
-    size_t i;
-    if (n == 0 || at + n > size) {
-        return 0;
-    }
-    for (i = 0; i < n; i++) {
-        if (buf[at + i] != (unsigned char)text[i]) {
-            return 0;
-        }
-    }
-    if (at + n < size && !caption_end(buf[at + n])) {
-        return 0;
-    }
-    if (at > 0 && !caption_boundary(buf[at - 1]) && buf[at - 1] != (unsigned char)n) {
-        return 0;
-    }
-    return 1;
-}
-
-static int match_wide_utf8(const unsigned char *buf, size_t size, size_t at, const char *text) {
-    wchar_t wide[64];
-    int n;
-    int i;
-    if (!text || MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, 64) <= 1) {
-        return 0;
-    }
-    n = 0;
-    while (wide[n]) {
-        n++;
-    }
-    if (at + (size_t)(n + 1) * 2 > size) {
-        return 0;
-    }
-    for (i = 0; i < n; i++) {
-        wchar_t ch;
-        memcpy(&ch, buf + at + (size_t)i * 2, 2);
-        if (ch != wide[i]) {
-            return 0;
-        }
-    }
-    {
-        wchar_t end = 1;
-        memcpy(&end, buf + at + (size_t)n * 2, 2);
-        if (end != 0 && !(end < 128 && caption_boundary((unsigned char)end))) {
-            return 0;
-        }
-    }
-    if (at >= 2) {
-        wchar_t prev = 0;
-        memcpy(&prev, buf + at - 2, 2);
-        if (prev < 128 && !caption_boundary((unsigned char)prev) && prev != (wchar_t)n) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static void module_range(HMODULE module, uintptr_t *base, uintptr_t *end) {
-    *base = (uintptr_t)module;
-    *end = *base;
-    if (!module) {
-        return;
-    }
-    {
-        IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)module;
-        if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
-            IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((unsigned char *)module + dos->e_lfanew);
-            if (nt->Signature == IMAGE_NT_SIGNATURE) {
-                *end = *base + nt->OptionalHeader.SizeOfImage;
-            }
-        }
-    }
-}
-
-static int range_overlaps(uintptr_t start, uintptr_t end, uintptr_t other_base, uintptr_t other_end) {
-    return other_end > other_base && start < other_end && end > other_base;
-}
-
-static int caption_in_list(const unsigned char *buf, size_t size, size_t at, const char *const *list, int count) {
-    int ncap;
-    for (ncap = 0; ncap < count; ncap++) {
-        if (match_ascii(buf, size, at, list[ncap]) || match_wide_utf8(buf, size, at, list[ncap])) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int caption_start(unsigned char ch) {
-    return ch == 'C' || ch == 'I' || ch == 'M' || ch == 'c' || ch >= 0x80;
-}
-
-static int pointer_readable(uintptr_t address) {
-    MEMORY_BASIC_INFORMATION mem;
-    if (!address || !VirtualQuery((void *)address, &mem, sizeof(mem))) {
-        return 0;
-    }
-    return mem.State == MEM_COMMIT && region_readable(mem.Protect);
-}
-
-static uintptr_t find_ascii_in_module(uintptr_t base, uintptr_t end, const char *text) {
-    size_t n = strlen(text);
-    uintptr_t at = base;
-    while (at + n < end) {
-        unsigned char buf[4096];
-        size_t want = end - at;
-        size_t i;
-        if (want > sizeof(buf)) {
-            want = sizeof(buf);
-        }
-        if (!ReadProcessMemory(GetCurrentProcess(), (void *)at, buf, want, NULL)) {
-            at += 4096;
-            continue;
-        }
-        for (i = 0; i + n < want; i++) {
-            if (buf[i] == (unsigned char)text[0] && memcmp(buf + i, text, n) == 0 && buf[i + n] == 0 &&
-                (i == 0 || buf[i - 1] == 0)) {
-                return at + i;
-            }
-        }
-        if (want < sizeof(buf)) {
-            break;
-        }
-        at += want - n;
-    }
-    return 0;
-}
-
-static uintptr_t find_dti(uintptr_t base, uintptr_t end, uintptr_t name) {
-    uintptr_t at = base;
-    if (!name) {
-        return 0;
-    }
-    while (at + 8 < end) {
-        unsigned char buf[4096];
-        size_t want = end - at;
-        size_t i;
-        if (want > sizeof(buf)) {
-            want = sizeof(buf);
-        }
-        if (!ReadProcessMemory(GetCurrentProcess(), (void *)at, buf, want, NULL)) {
-            at += 4096;
-            continue;
-        }
-        for (i = 0; i + 8 <= want; i += 4) {
-            uint32_t value = 0;
-            uintptr_t candidate;
-            uint32_t vtable = 0;
-            memcpy(&value, buf + i, 4);
-            if (value != (uint32_t)name) {
-                continue;
-            }
-            candidate = at + i;
-            if (candidate < base + 4) {
-                continue;
-            }
-            candidate -= 4;
-            if (!ReadProcessMemory(GetCurrentProcess(), (void *)candidate, &vtable, 4, NULL)) {
-                continue;
-            }
-            if (pointer_readable(vtable)) {
-                return candidate;
-            }
-        }
-        if (want < sizeof(buf)) {
-            break;
-        }
-        at += want - 4;
-    }
-    return 0;
-}
-
-static void discover_menu_dtis(void) {
-    uintptr_t base;
-    uintptr_t end;
-    int i;
-    int found = 0;
-    if (g_dti_ready) {
-        return;
-    }
-    module_range(GetModuleHandleA(NULL), &base, &end);
-    if (end <= base) {
-        return;
-    }
-    for (i = 0; i < DTI_COUNT; i++) {
-        uintptr_t name = find_ascii_in_module(base, end, k_dti_names[i]);
-        g_dti[i] = find_dti(base, end, name);
-        if (g_dti[i]) {
-            found++;
-        }
-    }
-    g_dti_ready = 1;
-    if (found) {
-        char line[96];
-        snprintf(line, sizeof(line), "menu type records found=%d", found);
-        log_line(line);
-    } else {
-        log_line("menu type records not found");
-    }
-}
-
-static void note_captions(const unsigned char *buf, size_t want) {
-    size_t i;
-    for (i = 0; i + 1 < want; i++) {
-        if (buf[i] < 0x80 && !caption_start(buf[i])) {
-            continue;
-        }
-        if (!g_seen_calibration &&
-            caption_in_list(buf, want, i, k_calibration_captions,
-                            (int)(sizeof(k_calibration_captions) / sizeof(k_calibration_captions[0])))) {
-            g_seen_calibration = 1;
-        }
-        if (!g_seen_input_page &&
-            caption_in_list(buf, want, i, k_input_page_captions,
-                            (int)(sizeof(k_input_page_captions) / sizeof(k_input_page_captions[0])))) {
-            g_seen_input_page = 1;
-        }
-        if (g_seen_calibration && g_seen_input_page) {
-            break;
-        }
-    }
-}
-
-static void note_menu_objects(const unsigned char *buf, size_t want, uintptr_t at) {
-    size_t i;
-    int slot;
-    if (!g_dti_ready) {
-        return;
-    }
-    for (i = 0; i + 4 <= want; i += 4) {
-        uint32_t value = 0;
-        memcpy(&value, buf + i, 4);
-        if (!value) {
-            continue;
-        }
-        for (slot = 0; slot < DTI_COUNT; slot++) {
-            if (g_dti[slot] && value == (uint32_t)g_dti[slot]) {
-                g_menu_count[slot]++;
-            }
-        }
-    }
-    (void)at;
-}
-
-static int menu_is_open(int slot) {
-    if (!g_menu_floor_ready || !g_dti[slot]) {
-        return 0;
-    }
-    return g_menu_count[slot] > g_menu_floor[slot];
-}
-
-static void remember_menu_floor(void) {
-    int slot;
-    for (slot = 0; slot < DTI_COUNT; slot++) {
-        if (!g_menu_floor_ready || g_menu_count[slot] < g_menu_floor[slot]) {
-            g_menu_floor[slot] = g_menu_count[slot];
-        }
-    }
-    g_menu_floor_ready = 1;
-    if (menu_is_open(DTI_OPTION)) {
-        g_option_count_live = 1;
-    }
-}
-
-/* Input page is Calibration plus another Input label. Key Config and Calibration hide only while those menus are live. */
-static int scan_input_captions(void) {
-    SYSTEM_INFO info;
-    uintptr_t limit;
-    DWORD started = GetTickCount();
-    uintptr_t game_base;
-    uintptr_t game_end;
-    uintptr_t self_base;
-    uintptr_t self_end;
-    HMODULE self = NULL;
-
-    discover_menu_dtis();
-    module_range(GetModuleHandleA(NULL), &game_base, &game_end);
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       (LPCSTR)ingamemenu_start, &self);
-    module_range(self, &self_base, &self_end);
-
-    GetSystemInfo(&info);
-    limit = (uintptr_t)info.lpMaximumApplicationAddress;
-    if (g_scan_addr < (uintptr_t)info.lpMinimumApplicationAddress) {
-        int slot;
-        g_scan_addr = (uintptr_t)info.lpMinimumApplicationAddress;
-        g_seen_calibration = 0;
-        g_seen_input_page = 0;
-        for (slot = 0; slot < DTI_COUNT; slot++) {
-            g_menu_count[slot] = 0;
-        }
-    }
-
-    while (g_scan_addr < limit && GetTickCount() - started < SCAN_BUDGET_MS) {
-        MEMORY_BASIC_INFORMATION mem;
-        uintptr_t region_end;
-        if (!VirtualQuery((void *)g_scan_addr, &mem, sizeof(mem))) {
-            break;
-        }
-        region_end = (uintptr_t)mem.BaseAddress + mem.RegionSize;
-        if (region_end <= g_scan_addr) {
-            break;
-        }
-        if (mem.State == MEM_COMMIT && region_readable(mem.Protect) &&
-            !range_overlaps((uintptr_t)mem.BaseAddress, region_end, game_base, game_end) &&
-            !range_overlaps((uintptr_t)mem.BaseAddress, region_end, self_base, self_end)) {
-            unsigned char buf[4096];
-            uintptr_t at = (uintptr_t)mem.BaseAddress;
-            if (at < g_scan_addr) {
-                at = g_scan_addr;
-            }
-            while (at < region_end && GetTickCount() - started < SCAN_BUDGET_MS) {
-                size_t want = region_end - at;
-                if (want > sizeof(buf)) {
-                    want = sizeof(buf);
-                }
-                if (!ReadProcessMemory(GetCurrentProcess(), (void *)at, buf, want, NULL)) {
-                    break;
-                }
-                note_captions(buf, want);
-                note_menu_objects(buf, want, at);
-                if (want < sizeof(buf)) {
-                    break;
-                }
-                at += want - 64;
-            }
-            if (at < region_end && GetTickCount() - started >= SCAN_BUDGET_MS) {
-                g_scan_addr = at;
-                return SCREEN_SCANNING;
-            }
-        }
-        g_scan_addr = region_end;
-    }
-    if (g_scan_addr >= limit) {
-        int screen = SCREEN_NONE;
-        int hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
-                     menu_is_open(DTI_CAL_GUI);
-        remember_menu_floor();
-        hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
-                 menu_is_open(DTI_CAL_GUI);
-        if (hidden) {
-            screen = SCREEN_BLOCKED;
-        } else if (g_seen_calibration && g_seen_input_page && (!g_option_count_live || menu_is_open(DTI_OPTION))) {
-            screen = SCREEN_INPUT;
-        }
-        if (screen != g_last_screen) {
-            char line[192];
-            snprintf(line, sizeof(line),
-                     "menu markers calibration=%d input=%d keyconfig=%d calibration_menu=%d option=%d screen=%d",
-                     g_seen_calibration, g_seen_input_page,
-                     g_menu_count[DTI_KEY_MENU] + g_menu_count[DTI_KEY_GUI],
-                     g_menu_count[DTI_CAL_MENU] + g_menu_count[DTI_CAL_GUI], g_menu_count[DTI_OPTION], screen);
-            log_line(line);
-            g_last_screen = screen;
-        }
-        if (screen == SCREEN_NONE && !g_seen_calibration && !g_logged_miss) {
-            log_line("system config input captions not found");
-            g_logged_miss = 1;
-        }
-        g_scan_addr = 0;
-        return screen;
-    }
-    return SCREEN_SCANNING;
-}
-
 static int bind_is_down(const PadConfig *cfg, int action, int fallback_button, const PadState *state) {
     if (!cfg || !state) {
         return 0;
@@ -579,7 +174,7 @@ static int bind_is_down(const PadConfig *cfg, int action, int fallback_button, c
 
 static void refresh_view_locked(const PadConfig *cfg, const char *status) {
     int action;
-    g_view.visible = g_input_screen;
+    g_view.visible = g_list_open;
     g_view.list_open = g_list_open;
     g_view.focused = g_focused;
     g_view.listening = g_listening_action >= 0;
@@ -595,7 +190,7 @@ static void refresh_view_locked(const PadConfig *cfg, const char *status) {
             pad_bind_format(&cfg->bind[action], g_view.binds[action], (int)sizeof(g_view.binds[action]));
         }
     }
-    InterlockedExchange(&g_capture_input, (g_view.visible && (g_view.focused || g_view.list_open)) ? 1 : 0);
+    InterlockedExchange(&g_capture_input, g_list_open ? 1 : 0);
 }
 
 static void ensure_selection_visible(void) {
@@ -611,20 +206,6 @@ static void finish_listen(const char *status) {
     g_listening_action = -1;
     memset(&g_capture, 0, sizeof(g_capture));
     lstrcpynA(g_view.status, status, (int)sizeof(g_view.status));
-}
-
-static int mouse_on_entry(void) {
-    POINT point;
-    RECT client;
-    if (!g_game_window || !GetCursorPos(&point) || !ScreenToClient(g_game_window, &point)) {
-        return 0;
-    }
-    if (!GetClientRect(g_game_window, &client)) {
-        return 0;
-    }
-    (void)client;
-    return point.x >= (LONG)g_entry_left && point.x <= (LONG)(g_entry_left + ENTRY_W) &&
-           point.y >= (LONG)g_entry_top && point.y <= (LONG)(g_entry_top + ENTRY_H);
 }
 
 static void open_action_list(const PadConfig *cfg) {
@@ -643,48 +224,7 @@ static void close_action_list(const PadConfig *cfg) {
     g_listening_action = -1;
     memset(&g_capture, 0, sizeof(g_capture));
     refresh_view_locked(cfg, "");
-}
-
-static void handle_entry(const PadConfig *cfg, const PadState *pad, int have_pad) {
-    int mouse_now = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    int stick_now = have_pad && (pad->buttons & XINPUT_GAMEPAD_RIGHT_THUMB);
-    int stick_was = g_have_prev && (g_prev.buttons & XINPUT_GAMEPAD_RIGHT_THUMB);
-    int confirm_now = have_pad && bind_is_down(cfg, ACT_CONFIRM, BTN_A, pad);
-    int cancel_now = have_pad && bind_is_down(cfg, ACT_CANCEL, BTN_B, pad);
-    int confirm_was = g_have_prev && bind_is_down(cfg, ACT_CONFIRM, BTN_A, &g_prev);
-    int cancel_was = g_have_prev && bind_is_down(cfg, ACT_CANCEL, BTN_B, &g_prev);
-
-    if (mouse_now && !g_mouse_was && mouse_on_entry()) {
-        open_action_list(cfg);
-        g_mouse_was = mouse_now;
-        if (have_pad) {
-            g_prev = *pad;
-            g_have_prev = 1;
-        }
-        return;
-    }
-    g_mouse_was = mouse_now;
-
-    if (stick_now && !stick_was) {
-        g_focused = 1;
-        refresh_view_locked(cfg, "Confirm opens Controller Actions.");
-    } else if (g_focused && cancel_now && !cancel_was) {
-        g_focused = 0;
-        refresh_view_locked(cfg, "");
-    } else if (g_focused && confirm_now && !confirm_was) {
-        open_action_list(cfg);
-    } else if ((GetAsyncKeyState(VK_RETURN) & 1) && mouse_on_entry()) {
-        open_action_list(cfg);
-    } else {
-        refresh_view_locked(cfg, g_focused ? "Confirm opens Controller Actions." : "");
-    }
-
-    if (have_pad) {
-        g_prev = *pad;
-        g_have_prev = 1;
-    } else {
-        g_have_prev = 0;
-    }
+    log_line("controller actions menu closed");
 }
 
 static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad) {
@@ -696,6 +236,18 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     int up_now;
     int down_now;
     char status[160];
+    int escape_now = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    int escape_pressed = escape_now && !g_escape_was;
+    g_escape_was = escape_now;
+
+    if (escape_pressed) {
+        if (g_listening_action >= 0) {
+            finish_listen("Binding cancelled.");
+        } else {
+            close_action_list(cfg);
+            return;
+        }
+    }
 
     if (!have_pad) {
         g_have_prev = 0;
@@ -705,16 +257,6 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     if (!g_have_prev) {
         g_prev = *pad;
         g_have_prev = 1;
-    }
-
-    if (GetAsyncKeyState(VK_ESCAPE) & 1) {
-        if (g_listening_action >= 0) {
-            finish_listen("Binding cancelled.");
-        } else {
-            close_action_list(cfg);
-            g_prev = *pad;
-            return;
-        }
     }
 
     if (g_listening_action >= 0) {
@@ -875,15 +417,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
     old_font = (HFONT)SelectObject(memory, font);
     SetBkMode(memory, TRANSPARENT);
-    if (!view.list_open) {
-        fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, ENTRY_W, ENTRY_H, 28, 46, 78, 255);
-        fill_rect((unsigned char *)bits, PANEL_W * 4, 2, 2, ENTRY_W - 4, ENTRY_H - 4, view.focused ? 36 : 24,
-                  view.focused ? 78 : 58, view.focused ? 118 : 92, 255);
-        SetTextColor(memory, view.focused ? RGB(255, 244, 210) : RGB(244, 226, 176));
-        TextOutA(memory, 16, 10, "Controller Actions", 18);
-        SetTextColor(memory, RGB(214, 204, 176));
-        TextOutA(memory, 280, 12, "Right stick", 11);
-    } else {
+    {
         fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, PANEL_H, 18, 16, 14, 230);
         fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, 78, 28, 24, 20, 245);
         SetTextColor(memory, RGB(236, 214, 164));
@@ -891,10 +425,10 @@ static void draw_panel(IDirect3DDevice9 *device) {
         rect.top = 10;
         rect.right = PANEL_W - 18;
         rect.bottom = 36;
-        DrawTextA(memory, "System Config  >  Input", -1, &rect, DT_LEFT | DT_SINGLELINE);
+        DrawTextA(memory, "Controller Actions", -1, &rect, DT_LEFT | DT_SINGLELINE);
         rect.top = 38;
         rect.bottom = 68;
-        DrawTextA(memory, "Controller Actions", -1, &rect, DT_LEFT | DT_SINGLELINE);
+        DrawTextA(memory, "Back + Right Stick, or Insert", -1, &rect, DT_LEFT | DT_SINGLELINE);
 
         for (row = 0; row < MENU_ROWS; row++) {
             int action = view.scroll + row;
@@ -961,35 +495,15 @@ static void draw_panel(IDirect3DDevice9 *device) {
             float u, v;
         } quad[4];
         IDirect3DDevice9_GetViewport(device, &viewport);
-        if (!view.list_open) {
-            float draw_w = (float)ENTRY_W;
-            float draw_h = (float)ENTRY_H;
-            left = (float)viewport.Width * 0.34f;
-            top = (float)viewport.Height * 0.72f;
-            if (left + draw_w > (float)viewport.Width - 16.0f) {
-                left = (float)viewport.Width - draw_w - 16.0f;
-            }
-            if (left < 16.0f) {
-                left = 16.0f;
-            }
-            g_entry_left = left;
-            g_entry_top = top;
-            quad[0] = (struct Vertex){left, top, 0, 1, 0xFFFFFFFF, 0, 0};
-            quad[1] = (struct Vertex){left + draw_w, top, 0, 1, 0xFFFFFFFF, draw_w / (float)PANEL_W, 0};
-            quad[2] = (struct Vertex){left, top + draw_h, 0, 1, 0xFFFFFFFF, 0, draw_h / (float)PANEL_H};
-            quad[3] = (struct Vertex){left + draw_w, top + draw_h, 0, 1, 0xFFFFFFFF, draw_w / (float)PANEL_W,
-                                      draw_h / (float)PANEL_H};
-        } else {
-            left = (float)viewport.Width - PANEL_W - 36.0f;
-            top = 48.0f;
-            if (left < 16.0f) {
-                left = 16.0f;
-            }
-            quad[0] = (struct Vertex){left, top, 0, 1, 0xFFFFFFFF, 0, 0};
-            quad[1] = (struct Vertex){left + PANEL_W, top, 0, 1, 0xFFFFFFFF, 1, 0};
-            quad[2] = (struct Vertex){left, top + PANEL_H, 0, 1, 0xFFFFFFFF, 0, 1};
-            quad[3] = (struct Vertex){left + PANEL_W, top + PANEL_H, 0, 1, 0xFFFFFFFF, 1, 1};
+        left = (float)viewport.Width - PANEL_W - 36.0f;
+        top = 48.0f;
+        if (left < 16.0f) {
+            left = 16.0f;
         }
+        quad[0] = (struct Vertex){left, top, 0, 1, 0xFFFFFFFF, 0, 0};
+        quad[1] = (struct Vertex){left + PANEL_W, top, 0, 1, 0xFFFFFFFF, 1, 0};
+        quad[2] = (struct Vertex){left, top + PANEL_H, 0, 1, 0xFFFFFFFF, 0, 1};
+        quad[3] = (struct Vertex){left + PANEL_W, top + PANEL_H, 0, 1, 0xFFFFFFFF, 1, 1};
         {
             IDirect3DStateBlock9 *state = NULL;
             IDirect3DVertexShader9 *vertex_shader = NULL;
@@ -1081,7 +595,7 @@ static void draw_if_visible(IDirect3DDevice9 *device) {
     draw_panel(device);
     g_drew_frame = 1;
     if (!g_logged_draw) {
-        log_line("controller actions entry drawn");
+        log_line("controller actions menu drawn");
         g_logged_draw = 1;
     }
 }
@@ -1349,49 +863,24 @@ static DWORD WINAPI menu_thread(LPVOID param) {
             patch_iat("dinput8.dll", "DirectInput8Create", (void *)hook_dinput_create, (void **)&g_dinput_create);
             patch_iat("DINPUT8.dll", "DirectInput8Create", (void *)hook_dinput_create, (void **)&g_dinput_create);
         }
+        have_pad = read_pad(&pad);
         {
-            int found = scan_input_captions();
-            if (found >= 0) {
-                EnterCriticalSection(&g_lock);
-                if (found != SCREEN_INPUT) {
-                    if (found == SCREEN_BLOCKED && !g_logged_blocked) {
-                        log_line("key config or calibration screen open");
-                        g_logged_blocked = 1;
-                    }
-                    g_input_screen = 0;
-                    g_list_open = 0;
-                    g_focused = 0;
-                    g_listening_action = -1;
-                    refresh_view_locked(cfg, "");
-                } else if (!g_input_screen) {
-                    g_input_screen = 1;
-                    g_list_open = 0;
-                    g_focused = 0;
-                    g_selected = 0;
-                    g_scroll = 0;
-                    g_have_prev = 0;
-                    g_logged_blocked = 0;
-                    if (!g_logged_screen) {
-                        log_line("input calibration row found");
-                        g_logged_screen = 1;
-                    }
-                    refresh_view_locked(cfg, "");
-                }
-                LeaveCriticalSection(&g_lock);
+            int insert_now = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+            int chord_now = have_pad && chord_opens_menu(&pad);
+            int open_now = (insert_now && !g_insert_was) || (chord_now && !g_chord_was);
+            g_insert_was = insert_now;
+            g_chord_was = chord_now;
+            EnterCriticalSection(&g_lock);
+            if (cfg && open_now && !g_list_open) {
+                open_action_list(cfg);
+                log_line("controller actions menu opened");
             }
-        }
-
-        EnterCriticalSection(&g_lock);
-        if (g_input_screen && cfg) {
-            have_pad = read_pad(&pad);
-            g_view.pad_connected = have_pad;
-            if (g_list_open) {
+            if (g_list_open && cfg) {
+                g_view.pad_connected = have_pad;
                 handle_menu(cfg, &pad, have_pad);
-            } else {
-                handle_entry(cfg, &pad, have_pad);
             }
+            LeaveCriticalSection(&g_lock);
         }
-        LeaveCriticalSection(&g_lock);
         Sleep(16);
     }
     return 0;
