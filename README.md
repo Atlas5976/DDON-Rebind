@@ -10,7 +10,9 @@ The shipped layout binds **A** to both Jump and Confirm. Cancel moves to B so me
 
 - `xinput1_3.dll` — drop-in proxy the 32-bit client already loads
 - `DDOPadBind.asi` — same writer, for a folder that already has an ASI loader named `xinput1_3.dll`
-- `DDOPadBind.exe` — binding window
+- `DDOPadBind.exe` — binding window for Windows
+- `ddo-padbind` — native Linux binder
+- `ddo-padbind-wine` — starts the Windows client under Wine or Proton with the addon loaded
 - `ddo_padbind.ini` — saved actions
 - `ddo_padbind.log` — written beside the game after launch, with the masks the addon found
 
@@ -37,6 +39,40 @@ DDO Menu and other ASI mods ship their own `xinput1_3.dll` loader and load plugi
 
 Use either the proxy DLL or the ASI plugin.
 
+## Linux
+
+The game client is still the Windows `DDO.exe`. On Linux it runs under Wine or Proton. The addon DLL loads inside that process, and `ddo-padbind` is a native Linux program that edits the same `ddo_padbind.ini`.
+
+Wine and Proton often keep their own `xinput1_3.dll` and skip a DLL sitting in the game folder. Start the client with the native override:
+
+```bash
+WINEDLLOVERRIDES="xinput1_3=n,b" wine DDO.exe
+```
+
+`ddo-padbind-wine` sets that override, copies the addon into the game folder if needed, and launches the client:
+
+```bash
+./ddo-padbind-wine /path/to/game-folder
+./ddo-padbind-wine /path/to/game-folder DDO_Launcher.exe
+```
+
+For Steam or Proton, put this in the launch options:
+
+```bash
+WINEDLLOVERRIDES="xinput1_3=n,b" %command%
+```
+
+Bind actions on Linux with the native tool, from the game folder:
+
+```bash
+./ddo-padbind list
+./ddo-padbind set Confirm A
+./ddo-padbind set CustomSkill1 LB+X
+./ddo-padbind bind Jump
+```
+
+`bind` reads a Linux gamepad from `/dev/input`. If the device cannot be opened, add your user to the `input` group or use `set` with the button name. Running `./ddo-padbind` with no command starts an interactive prompt.
+
 ## Bind actions
 
 1. Connect an XInput controller. PlayStation pads need an XInput wrapper such as DS4Windows, which is how this client already expects those pads.
@@ -62,6 +98,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, and writes into a fabricated action table. `make windows` writes the install files to `dist/`.
+`make test` checks chord parsing, the A jump-and-confirm layout, and writes into a fabricated action table. `make windows` writes the Windows install files to `dist/`. `make linux` builds the native binder and the Wine launch helper.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

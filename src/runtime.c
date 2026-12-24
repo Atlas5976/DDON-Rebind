@@ -25,6 +25,9 @@ static void config_path(void) {
     }
     slash = strrchr(module_path, '\\');
     if (!slash) {
+        slash = strrchr(module_path, '/');
+    }
+    if (!slash) {
         lstrcpynA(g_path, "ddo_padbind.ini", MAX_PATH);
         lstrcpynA(g_log_path, "ddo_padbind.log", MAX_PATH);
         return;

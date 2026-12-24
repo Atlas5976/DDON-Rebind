@@ -6,3 +6,5 @@ build/
 !dist/*.dll
 !dist/*.asi
 !dist/*.exe
+!dist/ddo-padbind
+!dist/ddo-padbind-wine

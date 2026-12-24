@@ -43,6 +43,18 @@ static BOOL CALLBACK load_real(PINIT_ONCE once, PVOID param, PVOID *context) {
     }
     lstrcatA(path, "\\xinput1_3.dll");
     g_real = LoadLibraryA(path);
+    if (g_real && g_real == g_self) {
+        /* Wine can resolve a system path back to this proxy. Load the builtin instead. */
+        FreeLibrary(g_real);
+        g_real = NULL;
+    }
+    if (!g_real) {
+        g_real = LoadLibraryA("C:\\windows\\system32\\xinput1_3.dll");
+        if (g_real == g_self) {
+            FreeLibrary(g_real);
+            g_real = NULL;
+        }
+    }
     if (!g_real) {
         return TRUE;
     }
