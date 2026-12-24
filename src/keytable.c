@@ -84,17 +84,41 @@ int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout,
     return 1;
 }
 
-int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout) {
+int key_table_index_matches(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout) {
     int index;
-    int nonzero = 0;
+    int exact = 0;
     for (index = 0; index < KEY_TABLE_LEN; index++) {
         uint32_t object = 0;
         uint8_t kbc = 0;
+        if (!read_u32(mem, pointers + (uintptr_t)index * 4u, &object) || object == 0) {
+            return -1;
+        }
+        if (!read_u8(mem, (uintptr_t)object + (uintptr_t)layout->kbc_off, &kbc)) {
+            return -1;
+        }
+        if (kbc == (uint8_t)index) {
+            exact++;
+        } else if (kbc != 0) {
+            return -1;
+        }
+        /* Missing preset rows are built with mKbcIndex left at 0. The PC
+         * common preset has 128 rows for 130 slots, so unused actions such as
+         * 0x13 and 0x15 keep that fallback index. */
+    }
+    return exact;
+}
+
+int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout) {
+    int index;
+    int nonzero = 0;
+    int exact = key_table_index_matches(mem, pointers, layout);
+    if (exact < 100) {
+        return 0;
+    }
+    for (index = 0; index < KEY_TABLE_LEN; index++) {
+        uint32_t object = 0;
         KeyEntrySnap snap;
         if (!read_u32(mem, pointers + (uintptr_t)index * 4u, &object) || object == 0) {
-            return 0;
-        }
-        if (!read_u8(mem, (uintptr_t)object + (uintptr_t)layout->kbc_off, &kbc) || kbc != (uint8_t)index) {
             return 0;
         }
         if (!key_read_entry(mem, object, layout, &snap)) {

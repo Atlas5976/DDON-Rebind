@@ -141,6 +141,13 @@ int main(void) {
         fake.bytes[OBJS + 5 * KEY_OBJECT_SIZE + 5] = 9;
         expect(!key_table_valid(&mem, PTRS, &layout), "mismatched action index is rejected");
         fake.bytes[OBJS + 5 * KEY_OBJECT_SIZE + 5] = 5;
+        fake.bytes[OBJS + 0x13 * KEY_OBJECT_SIZE + 5] = 0;
+        fake.bytes[OBJS + 0x15 * KEY_OBJECT_SIZE + 5] = 0;
+        expect(key_table_valid(&mem, PTRS, &layout), "unused slots may keep the fallback action index");
+        expect(key_table_index_matches(&mem, PTRS, &layout) == KEY_TABLE_LEN - 2,
+               "fallback unused slots are not counted as index matches");
+        fake.bytes[OBJS + 0x13 * KEY_OBJECT_SIZE + 5] = 0x13;
+        fake.bytes[OBJS + 0x15 * KEY_OBJECT_SIZE + 5] = 0x15;
 
         expect(key_learn_masks(&mem, PTRS, &layout, &masks), "button masks are learned from the live table");
         expect(masks.button[BTN_A] == 0x1000, "A mask learned from jump");

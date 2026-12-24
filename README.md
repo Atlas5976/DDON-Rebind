@@ -87,7 +87,7 @@ Bind actions on Linux with the native tool, from the game folder:
 
 The game checks a combination as held modifiers plus the action button. Two face buttons together are not a combination the client can require, so the binder records one action button and any modifiers held with it.
 
-Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should say that the action bindings were applied. If it stays on `waiting for the game action tables`, the client build did not match the table layout this addon looks for, and the controls stay as the game left them.
+Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should say that the action bindings were applied. The tables appear after the client finishes loading its key preset, so a short `waiting for the game action tables` line at startup is normal. The scan line above it reports how many length-130 arrays were seen and the best action-index match. If the log never reaches `action bindings applied`, those counts show whether the tables were missing or rejected.
 
 ## Build
 

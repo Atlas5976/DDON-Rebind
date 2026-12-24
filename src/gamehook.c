@@ -50,6 +50,15 @@ static uint32_t g_decide_mask;
 static uint32_t g_cancel_mask;
 static int g_logged_wait;
 static int g_logged_ready;
+static int g_logged_scan;
+static int g_logged_learn;
+static int g_scan_lines;
+static int g_scan_length_hits;
+static int g_scan_best_matches;
+static int g_logged_hits;
+static int g_logged_matches;
+static int g_logged_tables;
+static uintptr_t g_scan_top;
 
 static int readable_protect(DWORD protect) {
     protect &= 0xFF;
@@ -58,22 +67,48 @@ static int readable_protect(DWORD protect) {
            protect == PAGE_EXECUTE_WRITECOPY;
 }
 
+static uintptr_t g_read_base;
+static uintptr_t g_read_end;
+static int g_read_ok;
+
 static int region_readable(uintptr_t addr, size_t size) {
     MEMORY_BASIC_INFORMATION info;
     uintptr_t end = addr + size;
     if (addr == 0 || end < addr) {
         return 0;
     }
+    if (g_read_ok && addr >= g_read_base && end <= g_read_end) {
+        return 1;
+    }
     while (addr < end) {
+        uintptr_t next;
         if (!VirtualQuery((void *)addr, &info, sizeof(info))) {
+            g_read_ok = 0;
             return 0;
         }
         if (info.State != MEM_COMMIT || (info.Protect & PAGE_GUARD) || !readable_protect(info.Protect)) {
+            g_read_ok = 0;
             return 0;
         }
-        addr = (uintptr_t)info.BaseAddress + info.RegionSize;
+        if (info.RegionSize == 0 || info.RegionSize > ~(uintptr_t)0 - (uintptr_t)info.BaseAddress) {
+            g_read_ok = 0;
+            return 0;
+        }
+        next = (uintptr_t)info.BaseAddress + info.RegionSize;
+        if (next <= addr) {
+            g_read_ok = 0;
+            return 0;
+        }
+        g_read_base = (uintptr_t)info.BaseAddress;
+        g_read_end = next;
+        g_read_ok = 1;
+        addr = next;
     }
     return 1;
+}
+
+static int range_fits(uintptr_t cursor, uintptr_t end, size_t size) {
+    return size <= end && cursor <= end - size;
 }
 
 static int mem_read(void *ctx, uintptr_t addr, void *dst, size_t size) {
@@ -137,6 +172,49 @@ static void snapshot_table(FoundTable *table) {
     }
 }
 
+static uintptr_t scan_limit(void) {
+    SYSTEM_INFO sys;
+    uintptr_t limit;
+    GetSystemInfo(&sys);
+    limit = (uintptr_t)sys.lpMaximumApplicationAddress;
+    if (limit < 0x10000u) {
+        limit = 0x7FFEFFFFu;
+    }
+    if (limit > g_scan_top) {
+        g_scan_top = limit;
+    }
+    return limit;
+}
+
+static int region_span(const MEMORY_BASIC_INFORMATION *info, uintptr_t *base, uintptr_t *end) {
+    *base = (uintptr_t)info->BaseAddress;
+    if (info->RegionSize > ~(uintptr_t)0 - *base) {
+        return 0;
+    }
+    *end = *base + info->RegionSize;
+    return *end > *base;
+}
+
+static int layout_heads_match(uintptr_t pointers, const KeyLayout *layout) {
+    uint32_t first = 0;
+    uint32_t second = 0;
+    uint8_t kbc1 = 0;
+    uint8_t kbc2 = 0;
+    if (!mem_read(NULL, pointers + 4u, &first, sizeof(first)) || first < 0x10000u) {
+        return 0;
+    }
+    if (!mem_read(NULL, pointers + 8u, &second, sizeof(second)) || second < 0x10000u) {
+        return 0;
+    }
+    if (!mem_read(NULL, (uintptr_t)first + (uintptr_t)layout->kbc_off, &kbc1, sizeof(kbc1)) || kbc1 != 1) {
+        return 0;
+    }
+    if (!mem_read(NULL, (uintptr_t)second + (uintptr_t)layout->kbc_off, &kbc2, sizeof(kbc2)) || kbc2 != 2) {
+        return 0;
+    }
+    return 1;
+}
+
 static void consider_pointers(uintptr_t pointers) {
     int count = 0;
     const KeyLayout *layouts = key_layout_candidates(&count);
@@ -145,6 +223,14 @@ static void consider_pointers(uintptr_t pointers) {
         return;
     }
     for (i = 0; i < count; i++) {
+        int matches;
+        if (!layout_heads_match(pointers, &layouts[i])) {
+            continue;
+        }
+        matches = key_table_index_matches(&g_mem, pointers, &layouts[i]);
+        if (matches > g_scan_best_matches) {
+            g_scan_best_matches = matches;
+        }
         if (!key_table_valid(&g_mem, pointers, &layouts[i])) {
             continue;
         }
@@ -156,26 +242,105 @@ static void consider_pointers(uintptr_t pointers) {
     }
 }
 
+static int key_run_candidate(uintptr_t pointers) {
+    int count = 0;
+    const KeyLayout *layouts = key_layout_candidates(&count);
+    int i;
+    for (i = 0; i < count; i++) {
+        uint32_t first = 0;
+        uint32_t second = 0;
+        uint8_t kbc1 = 0;
+        uint8_t kbc2 = 0;
+        if (!mem_read(NULL, pointers + 4u, &first, sizeof(first)) || first < 0x10000u) {
+            continue;
+        }
+        if (!mem_read(NULL, pointers + 8u, &second, sizeof(second)) || second < 0x10000u) {
+            continue;
+        }
+        if (!mem_read(NULL, (uintptr_t)first + (uintptr_t)layouts[i].kbc_off, &kbc1, sizeof(kbc1))) {
+            continue;
+        }
+        if (!mem_read(NULL, (uintptr_t)second + (uintptr_t)layouts[i].kbc_off, &kbc2, sizeof(kbc2))) {
+            continue;
+        }
+        if (kbc1 == 1 && kbc2 == 2) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void scan_key_tables(void) {
     uintptr_t addr = 0x10000;
+    uintptr_t limit = scan_limit();
     MEMORY_BASIC_INFORMATION info;
-    while (addr < 0x7FFF0000u && VirtualQuery((void *)addr, &info, sizeof(info))) {
-        uintptr_t base = (uintptr_t)info.BaseAddress;
-        uintptr_t end = base + info.RegionSize;
+    static const int k_pointer_delta[] = {12, 16, 8, 4, 20};
+    g_scan_length_hits = 0;
+    g_scan_best_matches = 0;
+    while (addr < limit && VirtualQuery((void *)addr, &info, sizeof(info))) {
+        uintptr_t base;
+        uintptr_t end;
+        if (!region_span(&info, &base, &end)) {
+            break;
+        }
         if (info.State == MEM_COMMIT && !(info.Protect & PAGE_GUARD) && readable_protect(info.Protect) &&
             info.RegionSize >= 16) {
             uintptr_t cursor;
-            for (cursor = (base + 3u) & ~(uintptr_t)3u; cursor + 16 <= end; cursor += 4) {
-                uint32_t length = *(uint32_t *)cursor;
-                uint32_t pointers;
+            for (cursor = (base + 3u) & ~(uintptr_t)3u; range_fits(cursor, end, 4); cursor += 4) {
+                uint32_t length = *(const uint32_t *)cursor;
+                int delta;
                 if (length != KEY_TABLE_LEN) {
                     continue;
                 }
-                pointers = *(uint32_t *)(cursor + 12);
-                if (pointers < 0x10000 || (pointers & 3u)) {
+                g_scan_length_hits++;
+                for (delta = 0; delta < (int)(sizeof(k_pointer_delta) / sizeof(k_pointer_delta[0])); delta++) {
+                    uint32_t pointers = 0;
+                    uintptr_t field = cursor + (uintptr_t)k_pointer_delta[delta];
+                    if (field < cursor) {
+                        continue;
+                    }
+                    if (range_fits(field, end, 4)) {
+                        pointers = *(const uint32_t *)field;
+                    } else if (!mem_read(NULL, field, &pointers, sizeof(pointers))) {
+                        continue;
+                    }
+                    if (pointers < 0x10000u || (pointers & 3u)) {
+                        continue;
+                    }
+                    consider_pointers(pointers);
+                    if (g_table_count >= MAX_TABLES) {
+                        return;
+                    }
+                }
+            }
+        }
+        if (end <= addr) {
+            break;
+        }
+        addr = end;
+    }
+    if (g_table_count > 0 || g_scan_length_hits == 0) {
+        return;
+    }
+    addr = 0x10000;
+    while (addr < limit && VirtualQuery((void *)addr, &info, sizeof(info))) {
+        uintptr_t base;
+        uintptr_t end;
+        if (!region_span(&info, &base, &end)) {
+            break;
+        }
+        if (info.State == MEM_COMMIT && !(info.Protect & PAGE_GUARD) && readable_protect(info.Protect) &&
+            info.RegionSize >= KEY_TABLE_LEN * 4u) {
+            uintptr_t cursor;
+            for (cursor = (base + 3u) & ~(uintptr_t)3u; range_fits(cursor, end, KEY_TABLE_LEN * 4u); cursor += 4) {
+                uint32_t pointers = *(const uint32_t *)cursor;
+                if (pointers < 0x10000u || (pointers & 3u)) {
                     continue;
                 }
-                consider_pointers(pointers);
+                if (!key_run_candidate(cursor)) {
+                    continue;
+                }
+                consider_pointers(cursor);
                 if (g_table_count >= MAX_TABLES) {
                     return;
                 }
@@ -200,18 +365,22 @@ static int already_have_pad(uintptr_t setting) {
 
 static void scan_pad_tables(void) {
     uintptr_t addr = 0x10000;
+    uintptr_t limit = scan_limit();
     MEMORY_BASIC_INFORMATION info;
     if (!g_masks_ready) {
         return;
     }
-    while (addr < 0x7FFF0000u && VirtualQuery((void *)addr, &info, sizeof(info))) {
-        uintptr_t base = (uintptr_t)info.BaseAddress;
-        uintptr_t end = base + info.RegionSize;
+    while (addr < limit && VirtualQuery((void *)addr, &info, sizeof(info))) {
+        uintptr_t base;
+        uintptr_t end;
         size_t bytes = PAD_SETTING_COUNT * sizeof(uint32_t);
+        if (!region_span(&info, &base, &end)) {
+            break;
+        }
         if (info.State == MEM_COMMIT && !(info.Protect & PAGE_GUARD) && readable_protect(info.Protect) &&
             info.RegionSize >= bytes) {
             uintptr_t cursor;
-            for (cursor = (base + 3u) & ~(uintptr_t)3u; cursor + bytes <= end; cursor += 4) {
+            for (cursor = (base + 3u) & ~(uintptr_t)3u; range_fits(cursor, end, bytes); cursor += 4) {
                 uint32_t setting[PAD_SETTING_COUNT];
                 if (g_pad_count >= MAX_PAD_TABLES) {
                     return;
@@ -430,6 +599,11 @@ static void discover(void) {
             log_line(line);
             break;
         }
+        if (!g_masks_ready && !g_logged_learn) {
+            snprintf(line, sizeof(line), "found %d action tables but could not learn button masks", g_table_count);
+            log_line(line);
+            g_logged_learn = 1;
+        }
     }
     if (g_masks_ready && g_pad_count == 0) {
         scan_pad_tables();
@@ -457,9 +631,25 @@ void gamehook_tick(void) {
             log_line("action bindings applied");
             g_logged_ready = 1;
         }
-    } else if (!g_logged_wait) {
-        log_line("waiting for the game action tables");
-        g_logged_wait = 1;
+    } else {
+        char line[220];
+        if (g_scan_lines < 8 &&
+            (!g_logged_scan || g_scan_length_hits != g_logged_hits || g_scan_best_matches != g_logged_matches ||
+             g_table_count != g_logged_tables)) {
+            snprintf(line, sizeof(line),
+                     "scan lengthHits=%d bestIndexMatches=%d tables=%d top=%08lX",
+                     g_scan_length_hits, g_scan_best_matches, g_table_count, (unsigned long)g_scan_top);
+            log_line(line);
+            g_logged_scan = 1;
+            g_logged_hits = g_scan_length_hits;
+            g_logged_matches = g_scan_best_matches;
+            g_logged_tables = g_table_count;
+            g_scan_lines++;
+        }
+        if (!g_logged_wait) {
+            log_line("waiting for the game action tables");
+            g_logged_wait = 1;
+        }
     }
     LeaveCriticalSection(&g_lock);
 }
@@ -468,7 +658,7 @@ static DWORD WINAPI worker(LPVOID param) {
     (void)param;
     while (!g_stop) {
         gamehook_tick();
-        Sleep(100);
+        Sleep(g_masks_ready ? 100 : 250);
     }
     return 0;
 }

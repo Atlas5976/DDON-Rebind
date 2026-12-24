@@ -41,6 +41,7 @@ typedef struct KeyEntrySnap {
 } KeyEntrySnap;
 
 const KeyLayout *key_layout_candidates(int *count);
+int key_table_index_matches(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout);
 int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout);
 int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, KeyEntrySnap *snap);
 int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks);
