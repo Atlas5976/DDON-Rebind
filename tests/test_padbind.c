@@ -30,10 +30,16 @@ static int fake_read(void *ctx, uintptr_t addr, void *dst, size_t size) {
     return 1;
 }
 
+static uintptr_t g_write_addrs[8];
+static int g_write_count;
+
 static int fake_write(void *ctx, uintptr_t addr, const void *src, size_t size) {
     FakeMem *mem = (FakeMem *)ctx;
     if (addr + size < addr || addr + size > mem->size) {
         return 0;
+    }
+    if (g_write_count < (int)(sizeof(g_write_addrs) / sizeof(g_write_addrs[0]))) {
+        g_write_addrs[g_write_count++] = addr;
     }
     memcpy(mem->bytes + addr, src, size);
     return 1;
@@ -206,6 +212,17 @@ int main(void) {
         expect(get_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16) == 0x4000, "custom skill uses the X mask");
         expect((get_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12) & 0x0002) != 0,
                "custom skill requires the LB modifier");
+        cfg.bind[ACT_GRAB].chord[0].buttons = pad_button_bit(BTN_LT);
+        g_write_count = 0;
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can be rebound to LT");
+        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x0400, "grab uses the LT mask");
+        expect((get_u16(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 12) & 0x0001) != 0, "grab stays enabled on LT");
+        expect((get_u16(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 12) & 0x0008) == 0,
+               "LT alone is the grab button, not a modifier");
+        expect(g_write_count >= 3 && g_write_addrs[0] == OBJS + 0x7E * KEY_OBJECT_SIZE + 16 &&
+                   g_write_addrs[1] == OBJS + 0x7E * KEY_OBJECT_SIZE + 20 &&
+                   g_write_addrs[2] == OBJS + 0x7E * KEY_OBJECT_SIZE + 12,
+               "grab writes the LT mask before the valid bit");
 
         {
             uint32_t setting[PAD_SETTING_COUNT];

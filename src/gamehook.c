@@ -13,7 +13,9 @@
 typedef struct FoundTable {
     uintptr_t pointers;
     KeyLayout layout;
+    uint32_t objects[KEY_TABLE_LEN];
     KeyEntrySnap original[KEY_TABLE_LEN];
+    int logged_stale;
 } FoundTable;
 
 typedef struct FoundPad {
@@ -53,52 +55,17 @@ static DWORD g_scan_progress_tick;
 static uintptr_t g_pad_addr;
 static int g_logged_pad_scan;
 static int g_logged_pads;
+static int g_scan_done;
+static int g_tables_at_pass;
+static int g_logged_reject;
+static uintptr_t g_game_base;
+static uintptr_t g_game_end;
 
 static int readable_protect(DWORD protect) {
     protect &= 0xFF;
     return protect == PAGE_READONLY || protect == PAGE_READWRITE || protect == PAGE_WRITECOPY ||
            protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE ||
            protect == PAGE_EXECUTE_WRITECOPY;
-}
-
-static uintptr_t g_read_base;
-static uintptr_t g_read_end;
-static int g_read_ok;
-
-static int region_readable(uintptr_t addr, size_t size) {
-    MEMORY_BASIC_INFORMATION info;
-    uintptr_t end = addr + size;
-    if (addr == 0 || end < addr) {
-        return 0;
-    }
-    if (g_read_ok && addr >= g_read_base && end <= g_read_end) {
-        return 1;
-    }
-    while (addr < end) {
-        uintptr_t next;
-        if (!VirtualQuery((void *)addr, &info, sizeof(info))) {
-            g_read_ok = 0;
-            return 0;
-        }
-        if (info.State != MEM_COMMIT || (info.Protect & PAGE_GUARD) || !readable_protect(info.Protect)) {
-            g_read_ok = 0;
-            return 0;
-        }
-        if (info.RegionSize == 0 || info.RegionSize > ~(uintptr_t)0 - (uintptr_t)info.BaseAddress) {
-            g_read_ok = 0;
-            return 0;
-        }
-        next = (uintptr_t)info.BaseAddress + info.RegionSize;
-        if (next <= addr) {
-            g_read_ok = 0;
-            return 0;
-        }
-        g_read_base = (uintptr_t)info.BaseAddress;
-        g_read_end = next;
-        g_read_ok = 1;
-        addr = next;
-    }
-    return 1;
 }
 
 static int range_fits(uintptr_t cursor, uintptr_t end, size_t size) {
@@ -118,10 +85,40 @@ static int mem_read(void *ctx, uintptr_t addr, void *dst, size_t size) {
     return safe_copy(addr, dst, size);
 }
 
+static int region_private_writable(uintptr_t addr, size_t size) {
+    MEMORY_BASIC_INFORMATION info;
+    uintptr_t end = addr + size;
+    if (addr == 0 || end < addr) {
+        return 0;
+    }
+    while (addr < end) {
+        uintptr_t next;
+        DWORD protect;
+        if (!VirtualQuery((void *)addr, &info, sizeof(info))) {
+            return 0;
+        }
+        protect = info.Protect & 0xFF;
+        if (info.State != MEM_COMMIT || info.Type != MEM_PRIVATE || (info.Protect & PAGE_GUARD) ||
+            (protect != PAGE_READWRITE && protect != PAGE_WRITECOPY && protect != PAGE_EXECUTE_READWRITE &&
+             protect != PAGE_EXECUTE_WRITECOPY)) {
+            return 0;
+        }
+        if (info.RegionSize == 0 || info.RegionSize > ~(uintptr_t)0 - (uintptr_t)info.BaseAddress) {
+            return 0;
+        }
+        next = (uintptr_t)info.BaseAddress + info.RegionSize;
+        if (next <= addr) {
+            return 0;
+        }
+        addr = next;
+    }
+    return 1;
+}
+
 static int mem_write(void *ctx, uintptr_t addr, const void *src, size_t size) {
     DWORD old_protect;
     (void)ctx;
-    if (!region_readable(addr, size)) {
+    if (!region_private_writable(addr, size)) {
         return 0;
     }
     if (!VirtualProtect((void *)addr, size, PAGE_EXECUTE_READWRITE, &old_protect)) {
@@ -160,12 +157,104 @@ static int already_have_table(uintptr_t pointers) {
     return 0;
 }
 
+static void game_image_range(void) {
+    IMAGE_DOS_HEADER *dos;
+    IMAGE_NT_HEADERS *nt;
+    if (g_game_end > g_game_base) {
+        return;
+    }
+    g_game_base = (uintptr_t)GetModuleHandleA(NULL);
+    dos = (IMAGE_DOS_HEADER *)g_game_base;
+    if (!g_game_base || dos->e_magic != IMAGE_DOS_SIGNATURE) {
+        g_game_base = 0;
+        g_game_end = 0;
+        return;
+    }
+    nt = (IMAGE_NT_HEADERS *)(g_game_base + (uintptr_t)dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) {
+        g_game_base = 0;
+        g_game_end = 0;
+        return;
+    }
+    g_game_end = g_game_base + nt->OptionalHeader.SizeOfImage;
+}
+
+static int pointer_in_game_image(uintptr_t addr) {
+    game_image_range();
+    return g_game_end > g_game_base && addr >= g_game_base && addr < g_game_end;
+}
+
+static int executable_protect(DWORD protect) {
+    protect &= 0xFF;
+    return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE ||
+           protect == PAGE_EXECUTE_WRITECOPY;
+}
+
+static int object_looks_like_key(uintptr_t object, const KeyLayout *layout) {
+    uint32_t vtable = 0;
+    uint32_t method = 0;
+    MEMORY_BASIC_INFORMATION info;
+    if ((object & 3u) || !region_private_writable(object, (size_t)layout->object_size)) {
+        return 0;
+    }
+    if (!safe_copy(object, &vtable, sizeof(vtable)) || !pointer_in_game_image(vtable)) {
+        return 0;
+    }
+    if (!safe_copy(vtable, &method, sizeof(method)) || !method) {
+        return 0;
+    }
+    if (!VirtualQuery((void *)(uintptr_t)method, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+        (info.Protect & PAGE_GUARD) || !executable_protect(info.Protect)) {
+        return 0;
+    }
+    return 1;
+}
+
+static int table_objects_are_private(uintptr_t pointers, const KeyLayout *layout) {
+    int index;
+    int other;
+    uint32_t objects[KEY_TABLE_LEN];
+    if (!region_private_writable(pointers, (size_t)KEY_TABLE_LEN * 4u)) {
+        return 0;
+    }
+    for (index = 0; index < KEY_TABLE_LEN; index++) {
+        if (!safe_copy(pointers + (uintptr_t)index * 4u, &objects[index], sizeof(objects[index])) ||
+            objects[index] == 0) {
+            return 0;
+        }
+        if (!object_looks_like_key(objects[index], layout)) {
+            return 0;
+        }
+        for (other = 0; other < index; other++) {
+            if (objects[other] == objects[index]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int table_objects_unchanged(const FoundTable *table) {
+    int index;
+    for (index = 0; index < KEY_TABLE_LEN; index++) {
+        uint32_t object = 0;
+        if (!safe_copy(table->pointers + (uintptr_t)index * 4u, &object, sizeof(object)) ||
+            object != table->objects[index]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void snapshot_table(FoundTable *table) {
     int kb;
+    table->logged_stale = 0;
     for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
         uint32_t object = 0;
+        table->objects[kb] = 0;
         memset(&table->original[kb], 0, sizeof(table->original[kb]));
         if (mem_read(NULL, table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) && object) {
+            table->objects[kb] = object;
             key_read_entry(&g_mem, object, &table->layout, &table->original[kb]);
         }
     }
@@ -233,9 +322,24 @@ static void consider_pointers(uintptr_t pointers) {
         if (!key_table_valid(&g_mem, pointers, &layouts[i])) {
             continue;
         }
+        if (!table_objects_are_private(pointers, &layouts[i])) {
+            if (g_logged_reject < 4) {
+                char line[96];
+                snprintf(line, sizeof(line), "action table candidate rejected at=%08lX", (unsigned long)pointers);
+                log_line(line);
+                g_logged_reject++;
+            }
+            continue;
+        }
         g_tables[g_table_count].pointers = pointers;
         g_tables[g_table_count].layout = layouts[i];
         snapshot_table(&g_tables[g_table_count]);
+        {
+            char line[160];
+            snprintf(line, sizeof(line), "action table %d at=%08lX first=%08lX layout=%d", g_table_count,
+                     (unsigned long)pointers, (unsigned long)g_tables[g_table_count].objects[0], i);
+            log_line(line);
+        }
         g_table_count++;
         return;
     }
@@ -369,6 +473,10 @@ static void finish_scan_pass(void) {
         g_scan_phase = 0;
     }
     g_scan_addr = 0x10000;
+    if (g_masks_ready && g_table_count == g_tables_at_pass) {
+        g_scan_done = 1;
+    }
+    g_tables_at_pass = g_table_count;
     if (g_table_count == 0) {
         if (!g_logged_scan || g_scan_length_hits != g_logged_hits || g_scan_best_matches != g_logged_matches) {
             snprintf(line, sizeof(line),
@@ -399,7 +507,7 @@ static void scan_key_tables(void) {
         g_logged_scanning = 1;
         g_scan_progress_tick = started;
     }
-    while (g_table_count == 0 && GetTickCount() - started < SCAN_BUDGET_MS) {
+    while (!g_scan_done && g_table_count < MAX_TABLES && GetTickCount() - started < SCAN_BUDGET_MS) {
         MEMORY_BASIC_INFORMATION info;
         uintptr_t base;
         uintptr_t end;
@@ -483,7 +591,8 @@ static void scan_pad_tables(void) {
                 if (!safe_copy(cursor, setting, sizeof(setting))) {
                     break;
                 }
-                if (pad_setting_matches(setting, &g_masks) && !already_have_pad(cursor)) {
+                if (pad_setting_matches(setting, &g_masks) && !already_have_pad(cursor) &&
+                    region_private_writable(cursor, bytes)) {
                     g_pads[g_pad_count].setting = cursor;
                     memcpy(g_pads[g_pad_count].original, setting, sizeof(setting));
                     g_pad_count++;
@@ -502,7 +611,15 @@ static void scan_pad_tables(void) {
 static void apply_all(const PadConfig *cfg) {
     int i;
     for (i = 0; i < g_table_count; i++) {
-        if (!key_table_valid(&g_mem, g_tables[i].pointers, &g_tables[i].layout)) {
+        if (!key_table_valid(&g_mem, g_tables[i].pointers, &g_tables[i].layout) ||
+            !table_objects_are_private(g_tables[i].pointers, &g_tables[i].layout) ||
+            !table_objects_unchanged(&g_tables[i])) {
+            if (!g_tables[i].logged_stale) {
+                char line[96];
+                snprintf(line, sizeof(line), "action table %d changed, leaving it alone", i);
+                log_line(line);
+                g_tables[i].logged_stale = 1;
+            }
             continue;
         }
         key_apply_table(&g_mem, g_tables[i].pointers, &g_tables[i].layout, &g_masks, cfg, g_tables[i].original);
@@ -524,7 +641,7 @@ static void apply_all(const PadConfig *cfg) {
 static void discover(void) {
     char line[220];
     int i;
-    if (!g_masks_ready) {
+    if (!g_scan_done) {
         scan_key_tables();
     }
     if (g_table_count > 0 && !g_masks_ready) {

@@ -261,9 +261,10 @@ uint16_t pad_chord_flags(PadChord chord, const KeyMasks *masks, int second) {
 }
 
 static int write_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, const KeyEntrySnap *snap) {
-    return mem->write(mem->ctx, object + (uintptr_t)layout->flag_off, &snap->flag, sizeof(snap->flag)) &&
-           mem->write(mem->ctx, object + (uintptr_t)layout->pad_off, &snap->pad, sizeof(snap->pad)) &&
-           mem->write(mem->ctx, object + (uintptr_t)layout->pad2_off, &snap->pad2, sizeof(snap->pad2));
+    /* Write the masks before the valid bit so the game never samples a new flag with the old mask. */
+    return mem->write(mem->ctx, object + (uintptr_t)layout->pad_off, &snap->pad, sizeof(snap->pad)) &&
+           mem->write(mem->ctx, object + (uintptr_t)layout->pad2_off, &snap->pad2, sizeof(snap->pad2)) &&
+           mem->write(mem->ctx, object + (uintptr_t)layout->flag_off, &snap->flag, sizeof(snap->flag));
 }
 
 int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,

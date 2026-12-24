@@ -990,16 +990,77 @@ static void draw_panel(IDirect3DDevice9 *device) {
             quad[2] = (struct Vertex){left, top + PANEL_H, 0, 1, 0xFFFFFFFF, 0, 1};
             quad[3] = (struct Vertex){left + PANEL_W, top + PANEL_H, 0, 1, 0xFFFFFFFF, 1, 1};
         }
-        IDirect3DDevice9_SetTexture(device, 0, (IDirect3DBaseTexture9 *)g_texture);
-        IDirect3DDevice9_SetFVF(device, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHABLENDENABLE, TRUE);
-        IDirect3DDevice9_SetRenderState(device, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-        IDirect3DDevice9_SetRenderState(device, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-        IDirect3DDevice9_SetRenderState(device, D3DRS_ZENABLE, FALSE);
-        IDirect3DDevice9_SetRenderState(device, D3DRS_CULLMODE, D3DCULL_NONE);
-        IDirect3DDevice9_SetRenderState(device, D3DRS_LIGHTING, FALSE);
-        IDirect3DDevice9_DrawPrimitiveUP(device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
-        IDirect3DDevice9_SetTexture(device, 0, NULL);
+        {
+            IDirect3DStateBlock9 *state = NULL;
+            IDirect3DVertexShader9 *vertex_shader = NULL;
+            IDirect3DPixelShader9 *pixel_shader = NULL;
+            DWORD fvf = 0;
+            IDirect3DBaseTexture9 *texture = NULL;
+            DWORD alpha = 0, src_blend = 0, dst_blend = 0, zenable = 0, cull = 0, lighting = 0;
+            DWORD zwrite = 0, alpha_test = 0, fog = 0, scissor = 0;
+            if (SUCCEEDED(IDirect3DDevice9_CreateStateBlock(device, D3DSBT_ALL, &state)) && state) {
+                IDirect3DStateBlock9_Capture(state);
+            } else {
+                state = NULL;
+                IDirect3DDevice9_GetVertexShader(device, &vertex_shader);
+                IDirect3DDevice9_GetPixelShader(device, &pixel_shader);
+                IDirect3DDevice9_GetFVF(device, &fvf);
+                IDirect3DDevice9_GetTexture(device, 0, &texture);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_ALPHABLENDENABLE, &alpha);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_SRCBLEND, &src_blend);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_DESTBLEND, &dst_blend);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_ZENABLE, &zenable);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_CULLMODE, &cull);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_LIGHTING, &lighting);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_ZWRITEENABLE, &zwrite);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_ALPHATESTENABLE, &alpha_test);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_FOGENABLE, &fog);
+                IDirect3DDevice9_GetRenderState(device, D3DRS_SCISSORTESTENABLE, &scissor);
+            }
+            IDirect3DDevice9_SetVertexShader(device, NULL);
+            IDirect3DDevice9_SetPixelShader(device, NULL);
+            IDirect3DDevice9_SetTexture(device, 0, (IDirect3DBaseTexture9 *)g_texture);
+            IDirect3DDevice9_SetFVF(device, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHABLENDENABLE, TRUE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_ZENABLE, FALSE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_ZWRITEENABLE, FALSE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHATESTENABLE, FALSE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_FOGENABLE, FALSE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_SCISSORTESTENABLE, FALSE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_CULLMODE, D3DCULL_NONE);
+            IDirect3DDevice9_SetRenderState(device, D3DRS_LIGHTING, FALSE);
+            IDirect3DDevice9_DrawPrimitiveUP(device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
+            if (state) {
+                IDirect3DStateBlock9_Apply(state);
+                IDirect3DStateBlock9_Release(state);
+            } else {
+                IDirect3DDevice9_SetVertexShader(device, vertex_shader);
+                IDirect3DDevice9_SetPixelShader(device, pixel_shader);
+                IDirect3DDevice9_SetFVF(device, fvf);
+                IDirect3DDevice9_SetTexture(device, 0, texture);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHABLENDENABLE, alpha);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_SRCBLEND, src_blend);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_DESTBLEND, dst_blend);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_ZENABLE, zenable);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_CULLMODE, cull);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_LIGHTING, lighting);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_ZWRITEENABLE, zwrite);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHATESTENABLE, alpha_test);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_FOGENABLE, fog);
+                IDirect3DDevice9_SetRenderState(device, D3DRS_SCISSORTESTENABLE, scissor);
+                if (vertex_shader) {
+                    IDirect3DVertexShader9_Release(vertex_shader);
+                }
+                if (pixel_shader) {
+                    IDirect3DPixelShader9_Release(pixel_shader);
+                }
+                if (texture) {
+                    IDirect3DBaseTexture9_Release(texture);
+                }
+            }
+        }
     }
 }
 

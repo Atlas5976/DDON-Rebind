@@ -117,6 +117,13 @@ int pad_runtime_bind_action(int action, PadChord chord) {
     }
     gamehook_set_config(&g_cfg);
     read_stamp(&g_stamp);
+    {
+        char line[96];
+        char bind[48];
+        pad_chord_format(chord, bind, (int)sizeof(bind));
+        snprintf(line, sizeof(line), "%s is now %s", pad_action_label(action), bind);
+        pad_runtime_log(line);
+    }
     LeaveCriticalSection(&g_lock);
     return 1;
 }
