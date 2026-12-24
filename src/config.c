@@ -66,30 +66,12 @@ int pad_config_load(const char *path, PadConfig *cfg) {
                 cfg->enabled = parse_bool(eq + 1);
             } else if (ieq_section(line, "TriggerThreshold")) {
                 cfg->trigger_threshold = atoi(eq + 1);
-            } else if (ieq_section(line, "LeftDeadzone")) {
-                cfg->left_deadzone = atoi(eq + 1);
-            } else if (ieq_section(line, "RightDeadzone")) {
-                cfg->right_deadzone = atoi(eq + 1);
-            } else if (ieq_section(line, "InvertMoveX")) {
-                cfg->invert[0] = parse_bool(eq + 1);
-            } else if (ieq_section(line, "InvertMoveY")) {
-                cfg->invert[1] = parse_bool(eq + 1);
-            } else if (ieq_section(line, "InvertCameraX")) {
-                cfg->invert[2] = parse_bool(eq + 1);
-            } else if (ieq_section(line, "InvertCameraY")) {
-                cfg->invert[3] = parse_bool(eq + 1);
             }
         } else if (ieq_section(section, "Bindings")) {
             int action = pad_action_from_key(line);
-            int source = pad_source_from_key(eq + 1);
-            if (action >= 0 && source >= 0) {
-                if (pad_action_is_axis(action) && source != SRC_NONE && !pad_source_is_axis(source)) {
-                    continue;
-                }
-                if (!pad_action_is_axis(action) && pad_source_is_axis(source)) {
-                    continue;
-                }
-                cfg->bind[action] = source;
+            PadBind bind;
+            if (action >= 0 && pad_bind_parse(eq + 1, &bind)) {
+                cfg->bind[action] = bind;
             }
         }
     }
@@ -123,21 +105,18 @@ int pad_config_save(const char *path, const PadConfig *cfg) {
     if (!file) {
         return 0;
     }
-    fprintf(file, "; Dragon's Dogma Online controller bindings\r\n");
-    fprintf(file, "; The game keeps reading its usual Xbox layout. This file chooses which\r\n");
-    fprintf(file, "; physical control produces each of those inputs.\r\n\r\n");
+    fprintf(file, "; Dragon's Dogma Online action bindings\r\n");
+    fprintf(file, "; Each line is one game action. Use a button, or a chord such as LB+X.\r\n");
+    fprintf(file, "; Keep leaves the game's own binding for that action. None unbinds it.\r\n");
+    fprintf(file, "; A second binding can follow a bar, for example Jump=A|LB+A.\r\n\r\n");
     fprintf(file, "[PadBind]\r\n");
     fprintf(file, "Enabled=%d\r\n", cfg->enabled ? 1 : 0);
     fprintf(file, "TriggerThreshold=%d\r\n", cfg->trigger_threshold);
-    fprintf(file, "LeftDeadzone=%d\r\n", cfg->left_deadzone);
-    fprintf(file, "RightDeadzone=%d\r\n", cfg->right_deadzone);
-    fprintf(file, "InvertMoveX=%d\r\n", cfg->invert[0] ? 1 : 0);
-    fprintf(file, "InvertMoveY=%d\r\n", cfg->invert[1] ? 1 : 0);
-    fprintf(file, "InvertCameraX=%d\r\n", cfg->invert[2] ? 1 : 0);
-    fprintf(file, "InvertCameraY=%d\r\n", cfg->invert[3] ? 1 : 0);
     fprintf(file, "\r\n[Bindings]\r\n");
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        fprintf(file, "%s=%s\r\n", pad_action_key(action), pad_source_key(cfg->bind[action]));
+        char text[96];
+        pad_bind_format(&cfg->bind[action], text, (int)sizeof(text));
+        fprintf(file, "%s=%s\r\n", pad_action_key(action), text);
     }
     fclose(file);
     return 1;

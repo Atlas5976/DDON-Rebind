@@ -1,7 +1,9 @@
 #include "../src/config.h"
+#include "../src/keytable.h"
 #include "../src/padbind.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_fails;
@@ -13,106 +15,169 @@ static void expect(int cond, const char *msg) {
     }
 }
 
+typedef struct FakeMem {
+    unsigned char *bytes;
+    size_t size;
+} FakeMem;
+
+static int fake_read(void *ctx, uintptr_t addr, void *dst, size_t size) {
+    FakeMem *mem = (FakeMem *)ctx;
+    if (addr + size < addr || addr + size > mem->size) {
+        return 0;
+    }
+    memcpy(dst, mem->bytes + addr, size);
+    return 1;
+}
+
+static int fake_write(void *ctx, uintptr_t addr, const void *src, size_t size) {
+    FakeMem *mem = (FakeMem *)ctx;
+    if (addr + size < addr || addr + size > mem->size) {
+        return 0;
+    }
+    memcpy(mem->bytes + addr, src, size);
+    return 1;
+}
+
+static void put_u32(unsigned char *bytes, size_t addr, uint32_t value) {
+    memcpy(bytes + addr, &value, 4);
+}
+
+static void put_u16(unsigned char *bytes, size_t addr, uint16_t value) {
+    memcpy(bytes + addr, &value, 2);
+}
+
+static uint32_t get_u32(unsigned char *bytes, size_t addr) {
+    uint32_t value;
+    memcpy(&value, bytes + addr, 4);
+    return value;
+}
+
+static uint16_t get_u16(unsigned char *bytes, size_t addr) {
+    uint16_t value;
+    memcpy(&value, bytes + addr, 2);
+    return value;
+}
+
 int main(void) {
     PadConfig cfg;
-    PadState physical;
-    PadState mapped;
+    PadState state;
+    PadChord chord;
+    PadBind bind;
+    char text[64];
 
     pad_config_defaults(&cfg);
-    memset(&physical, 0, sizeof(physical));
-    physical.buttons = 0x1000; /* A */
-    physical.lt = 200;
-    physical.lx = 20000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.buttons == 0x1000, "default layout keeps A");
-    expect(mapped.lt == 200, "default layout keeps LT");
-    expect(mapped.lx == 20000, "default layout keeps left stick");
+    expect(cfg.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_A), "jump defaults to A");
+    expect(cfg.bind[ACT_CONFIRM].chord[0].buttons == pad_button_bit(BTN_A), "confirm defaults to A");
+    expect(cfg.bind[ACT_CANCEL].chord[0].buttons == pad_button_bit(BTN_B), "cancel defaults to B");
+    expect(pad_chord_is_keep(cfg.bind[ACT_CUSTOM1].chord[0]), "custom skills stay on the game binding");
 
-    cfg.bind[ACT_JUMP] = SRC_B;
-    cfg.bind[ACT_INTERACT] = SRC_A;
-    memset(&physical, 0, sizeof(physical));
-    physical.buttons = 0x1000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.buttons == 0x2000, "physical A becomes virtual B after swap");
+    memset(&state, 0, sizeof(state));
+    state.buttons = 0x1000;
+    expect(pad_bind_down(&cfg.bind[ACT_JUMP], &state, 30), "A fires jump");
+    expect(pad_bind_down(&cfg.bind[ACT_CONFIRM], &state, 30), "A also fires confirm");
+    expect(!pad_bind_down(&cfg.bind[ACT_CANCEL], &state, 30), "A does not fire cancel");
 
-    memset(&physical, 0, sizeof(physical));
-    physical.buttons = 0x2000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.buttons == 0x1000, "physical B becomes virtual A after swap");
+    expect(pad_chord_parse("LB+X", &chord), "parse LB+X");
+    pad_chord_format(chord, text, (int)sizeof(text));
+    expect(strcmp(text, "LB+X") == 0, "format LB+X");
+    memset(&state, 0, sizeof(state));
+    state.buttons = 0x4000;
+    expect(!pad_chord_down(chord, &state, 30), "X alone does not fire LB+X");
+    state.buttons = 0x4100;
+    expect(pad_chord_down(chord, &state, 30), "LB held with X fires the chord");
 
-    pad_config_defaults(&cfg);
-    cfg.bind[ACT_DASH] = SRC_LB;
-    memset(&physical, 0, sizeof(physical));
-    physical.buttons = 0x0100;
-    pad_remap(&physical, &mapped, &cfg);
-    expect((mapped.buttons & 0x0040) != 0, "LB can be bound to dash");
-    expect((mapped.buttons & 0x0100) != 0, "guard still fires while it remains bound to LB");
-
-    cfg.bind[ACT_GUARD] = SRC_RB;
-    pad_remap(&physical, &mapped, &cfg);
-    expect((mapped.buttons & 0x0040) != 0, "dash stays on LB after guard moves");
-    expect((mapped.buttons & 0x0100) == 0, "LB stops guarding after guard is rebound");
-    physical.buttons = 0x0200;
-    pad_remap(&physical, &mapped, &cfg);
-    expect((mapped.buttons & 0x0100) != 0, "RB now reports guard");
-
-    pad_config_defaults(&cfg);
-    cfg.bind[ACT_MULTI] = SRC_A;
-    memset(&physical, 0, sizeof(physical));
-    physical.buttons = 0x1000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.lt == 255, "a button can drive the multi-shortcut trigger");
-
-    pad_config_defaults(&cfg);
-    cfg.bind[ACT_MOVE_X] = SRC_RX;
-    cfg.bind[ACT_CAM_X] = SRC_LX;
-    memset(&physical, 0, sizeof(physical));
-    physical.lx = 12000;
-    physical.rx = -9000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.lx == -9000, "move X can come from the right stick");
-    expect(mapped.rx == 12000, "camera X can come from the left stick");
-
-    pad_config_defaults(&cfg);
-    cfg.invert[1] = 1;
-    memset(&physical, 0, sizeof(physical));
-    physical.ly = 15000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.ly == -15000, "move Y invert flips the axis");
-
-    pad_config_defaults(&cfg);
-    cfg.enabled = 0;
-    cfg.bind[ACT_JUMP] = SRC_B;
-    memset(&physical, 0, sizeof(physical));
-    physical.buttons = 0x1000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.buttons == 0x1000, "disabled config passes input through");
-
-    pad_config_defaults(&cfg);
-    memset(&physical, 0, sizeof(physical));
-    physical.lx = 1000;
-    pad_remap(&physical, &mapped, &cfg);
-    expect(mapped.lx == 0, "left stick deadzone clears small movement");
-
-    {
-        uint16_t vk = 0;
-        pad_config_defaults(&cfg);
-        cfg.bind[ACT_JUMP] = SRC_B;
-        cfg.bind[ACT_INTERACT] = SRC_A;
-        pad_remap_keystroke(0x5800, &vk, &cfg);
-        expect(vk == 0x5801, "A keystroke becomes B after swap");
-    }
+    expect(pad_bind_parse("A|LB+A", &bind), "parse alternate bind");
+    pad_bind_format(&bind, text, (int)sizeof(text));
+    expect(strcmp(text, "A|LB+A") == 0, "format alternate bind");
 
     {
         const char *path = "/tmp/ddo_padbind_test.ini";
         PadConfig loaded;
         pad_config_defaults(&cfg);
-        cfg.bind[ACT_GUARD] = SRC_RB;
-        cfg.invert[2] = 1;
+        cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X));
         expect(pad_config_save(path, &cfg), "config save");
         expect(pad_config_load(path, &loaded), "config load");
-        expect(loaded.bind[ACT_GUARD] == SRC_RB, "saved guard binding reloads");
-        expect(loaded.invert[2] == 1, "saved camera invert reloads");
+        expect(loaded.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_A), "saved jump stays A");
+        expect(loaded.bind[ACT_CONFIRM].chord[0].buttons == pad_button_bit(BTN_A), "saved confirm stays A");
+        expect(loaded.bind[ACT_CUSTOM1].chord[0].buttons == cfg.bind[ACT_CUSTOM1].chord[0].buttons,
+               "saved custom-skill chord reloads");
+    }
+
+    {
+        enum { PTRS = 0x100, OBJS = 0x400 };
+        size_t size = OBJS + KEY_TABLE_LEN * KEY_OBJECT_SIZE;
+        FakeMem fake;
+        KeyMem mem;
+        KeyLayout layout = {5, 12, 16, 20, 44};
+        KeyMasks masks;
+        KeyEntrySnap original[KEY_TABLE_LEN];
+        int index;
+        fake.bytes = (unsigned char *)calloc(1, size);
+        fake.size = size;
+        mem.read = fake_read;
+        mem.write = fake_write;
+        mem.ctx = &fake;
+        for (index = 0; index < KEY_TABLE_LEN; index++) {
+            size_t object = OBJS + (size_t)index * KEY_OBJECT_SIZE;
+            put_u32(fake.bytes, PTRS + (size_t)index * 4, (uint32_t)object);
+            fake.bytes[object + 5] = (unsigned char)index;
+            put_u16(fake.bytes, object + 12, 1);
+            put_u32(fake.bytes, object + 20, 0);
+        }
+        put_u32(fake.bytes, OBJS + 0x01 * KEY_OBJECT_SIZE + 16, 0x1000); /* jump A */
+        put_u32(fake.bytes, OBJS + 0x3B * KEY_OBJECT_SIZE + 16, 0x1000); /* cancel A */
+        put_u32(fake.bytes, OBJS + 0x3C * KEY_OBJECT_SIZE + 16, 0x2000); /* confirm B */
+        put_u32(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 16, 0x2000); /* interact B */
+        put_u32(fake.bytes, OBJS + 0x3E * KEY_OBJECT_SIZE + 16, 0x4000); /* UI X */
+        put_u32(fake.bytes, OBJS + 0x3F * KEY_OBJECT_SIZE + 16, 0x8000); /* UI Y */
+        put_u32(fake.bytes, OBJS + 0x40 * KEY_OBJECT_SIZE + 16, 0x0100); /* LB */
+        put_u32(fake.bytes, OBJS + 0x41 * KEY_OBJECT_SIZE + 16, 0x0200); /* RB */
+        put_u32(fake.bytes, OBJS + 0x42 * KEY_OBJECT_SIZE + 16, 0x0400); /* LT */
+        put_u32(fake.bytes, OBJS + 0x43 * KEY_OBJECT_SIZE + 16, 0x0800); /* RT */
+        put_u32(fake.bytes, OBJS + 0x3D * KEY_OBJECT_SIZE + 16, 0x0010); /* start */
+        put_u32(fake.bytes, OBJS + 0x50 * KEY_OBJECT_SIZE + 16, 0x0020); /* back */
+
+        expect(key_table_valid(&mem, PTRS, &layout), "fabricated key table validates");
+        fake.bytes[OBJS + 5 * KEY_OBJECT_SIZE + 5] = 9;
+        expect(!key_table_valid(&mem, PTRS, &layout), "mismatched action index is rejected");
+        fake.bytes[OBJS + 5 * KEY_OBJECT_SIZE + 5] = 5;
+
+        expect(key_learn_masks(&mem, PTRS, &layout, &masks), "button masks are learned from the live table");
+        expect(masks.button[BTN_A] == 0x1000, "A mask learned from jump");
+        expect(masks.button[BTN_B] == 0x2000, "B mask learned from confirm");
+        expect(masks.modifier_flag[BTN_LB] == 0x0002, "LB chord flag follows the learned LB mask");
+
+        for (index = 0; index < KEY_TABLE_LEN; index++) {
+            uint32_t object = get_u32(fake.bytes, PTRS + (size_t)index * 4);
+            key_read_entry(&mem, object, &layout, &original[index]);
+        }
+        pad_config_defaults(&cfg);
+        cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X));
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "bindings write into the key table");
+        expect(get_u32(fake.bytes, OBJS + 0x01 * KEY_OBJECT_SIZE + 16) == 0x1000, "jump stays on A");
+        expect(get_u32(fake.bytes, OBJS + 0x3C * KEY_OBJECT_SIZE + 16) == 0x1000, "confirm moves to A");
+        expect(get_u32(fake.bytes, OBJS + 0x3B * KEY_OBJECT_SIZE + 16) == 0x2000, "cancel moves to B");
+        expect(get_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16) == 0x4000, "custom skill uses the X mask");
+        expect((get_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12) & 0x0002) != 0,
+               "custom skill requires the LB modifier");
+
+        {
+            uint32_t setting[PAD_SETTING_COUNT];
+            memset(setting, 0, sizeof(setting));
+            setting[0x1B] = 0x1000;
+            setting[0x00] = 0x2000;
+            setting[0x01] = 0x1000;
+            setting[0x09] = 0x4000;
+            setting[0x08] = 0x0100;
+            setting[0x02] = 0x0010;
+            expect(pad_setting_matches(setting, &masks), "pad setting table matches learned masks");
+            pad_setting_apply(setting, &masks, &cfg);
+            expect(setting[0x1B] == 0x1000, "stage jump stays on A");
+            expect(setting[0x00] == 0x1000, "menu confirm moves to A");
+            expect(setting[0x01] == 0x2000, "menu cancel moves to B");
+        }
+
+        free(fake.bytes);
     }
 
     if (g_fails) {

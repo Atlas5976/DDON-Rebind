@@ -1,0 +1,351 @@
+#include "keytable.h"
+
+#include <string.h>
+
+static const KeyLayout k_layouts[] = {
+    {5, 12, 16, 20, 44},
+    {5, 12, 14, 18, 44},
+    {9, 16, 20, 24, 48}
+};
+
+/* Modifier flag bits checked by the game, paired with the pad mask that check uses. */
+static const struct {
+    uint16_t flag;
+    uint32_t mask;
+} k_modifier_checks[] = {
+    {0x0002, 0x0100},
+    {0x0004, 0x0200},
+    {0x0008, 0x0400},
+    {0x0010, 0x0800},
+    {0x0020, 0x0002},
+    {0x0040, 0x0004}
+};
+
+static const struct {
+    int kb;
+    int button;
+} k_learn[] = {
+    {0x01, BTN_A},
+    {0x3B, BTN_A},
+    {0x3C, BTN_B},
+    {0x02, BTN_B},
+    {0x3E, BTN_X},
+    {0x3F, BTN_Y},
+    {0x40, BTN_LB},
+    {0x41, BTN_RB},
+    {0x42, BTN_LT},
+    {0x43, BTN_RT},
+    {0x51, BTN_LS},
+    {0x52, BTN_RS},
+    {0x3D, BTN_START},
+    {0x50, BTN_BACK},
+    {0x39, BTN_BACK},
+    {0x22, BTN_DPAD_UP},
+    {0x23, BTN_DPAD_DOWN},
+    {0x24, BTN_DPAD_LEFT},
+    {0x25, BTN_DPAD_RIGHT},
+    {0x0C, BTN_X},
+    {0x0D, BTN_Y}
+};
+
+const KeyLayout *key_layout_candidates(int *count) {
+    if (count) {
+        *count = (int)(sizeof(k_layouts) / sizeof(k_layouts[0]));
+    }
+    return k_layouts;
+}
+
+static int read_u32(const KeyMem *mem, uintptr_t addr, uint32_t *value) {
+    return mem->read(mem->ctx, addr, value, sizeof(*value));
+}
+
+static int read_u16(const KeyMem *mem, uintptr_t addr, uint16_t *value) {
+    return mem->read(mem->ctx, addr, value, sizeof(*value));
+}
+
+static int read_u8(const KeyMem *mem, uintptr_t addr, uint8_t *value) {
+    return mem->read(mem->ctx, addr, value, sizeof(*value));
+}
+
+static int mask_plausible(uint32_t mask) {
+    return (mask & 0xFF000000u) == 0;
+}
+
+static int single_bit(uint32_t mask) {
+    return mask != 0 && (mask & (mask - 1u)) == 0;
+}
+
+int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, KeyEntrySnap *snap) {
+    if (!read_u16(mem, object + (uintptr_t)layout->flag_off, &snap->flag) ||
+        !read_u32(mem, object + (uintptr_t)layout->pad_off, &snap->pad) ||
+        !read_u32(mem, object + (uintptr_t)layout->pad2_off, &snap->pad2)) {
+        return 0;
+    }
+    return 1;
+}
+
+int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout) {
+    int index;
+    int nonzero = 0;
+    for (index = 0; index < KEY_TABLE_LEN; index++) {
+        uint32_t object = 0;
+        uint8_t kbc = 0;
+        KeyEntrySnap snap;
+        if (!read_u32(mem, pointers + (uintptr_t)index * 4u, &object) || object == 0) {
+            return 0;
+        }
+        if (!read_u8(mem, (uintptr_t)object + (uintptr_t)layout->kbc_off, &kbc) || kbc != (uint8_t)index) {
+            return 0;
+        }
+        if (!key_read_entry(mem, object, layout, &snap)) {
+            return 0;
+        }
+        if (!mask_plausible(snap.pad) || !mask_plausible(snap.pad2)) {
+            return 0;
+        }
+        if (snap.pad != 0) {
+            nonzero++;
+        }
+    }
+    return nonzero >= 8;
+}
+
+static void assign_mask(KeyMasks *masks, int button, uint32_t mask) {
+    if (button < 0 || button >= PAD_BTN_COUNT || !single_bit(mask)) {
+        return;
+    }
+    if (masks->button[button] == 0) {
+        masks->button[button] = mask;
+    }
+}
+
+static void learn_modifier_flags(KeyMasks *masks) {
+    int button;
+    int i;
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        masks->modifier_flag[button] = 0;
+        if (!pad_button_is_modifier(button) || masks->button[button] == 0) {
+            continue;
+        }
+        for (i = 0; i < (int)(sizeof(k_modifier_checks) / sizeof(k_modifier_checks[0])); i++) {
+            if (k_modifier_checks[i].mask == masks->button[button]) {
+                masks->modifier_flag[button] = k_modifier_checks[i].flag;
+                break;
+            }
+        }
+    }
+}
+
+int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks) {
+    int i;
+    int learned = 0;
+    memset(masks, 0, sizeof(*masks));
+    for (i = 0; i < (int)(sizeof(k_learn) / sizeof(k_learn[0])); i++) {
+        uint32_t object = 0;
+        KeyEntrySnap snap;
+        int kb = k_learn[i].kb;
+        if (kb < 0 || kb >= KEY_TABLE_LEN) {
+            continue;
+        }
+        if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
+            continue;
+        }
+        if (!key_read_entry(mem, object, layout, &snap)) {
+            continue;
+        }
+        if ((snap.flag & 1u) == 0) {
+            continue;
+        }
+        assign_mask(masks, k_learn[i].button, snap.pad);
+    }
+    /* If confirm already shares jump's button, learn B from interact. */
+    if (masks->button[BTN_B] == 0 || masks->button[BTN_B] == masks->button[BTN_A]) {
+        uint32_t object = 0;
+        KeyEntrySnap snap;
+        masks->button[BTN_B] = 0;
+        if (read_u32(mem, pointers + 0x02u * 4u, &object) && object &&
+            key_read_entry(mem, object, layout, &snap) && (snap.flag & 1u) &&
+            snap.pad != masks->button[BTN_A]) {
+            assign_mask(masks, BTN_B, snap.pad);
+        }
+    }
+    learn_modifier_flags(masks);
+    for (i = 0; i < PAD_BTN_COUNT; i++) {
+        if (masks->button[i]) {
+            learned++;
+        }
+    }
+    masks->ready = learned >= 6 && masks->button[BTN_A] && masks->button[BTN_B] &&
+                   masks->button[BTN_A] != masks->button[BTN_B];
+    return masks->ready;
+}
+
+uint32_t pad_chord_mask(PadChord chord, const KeyMasks *masks) {
+    int button;
+    uint32_t mask = 0;
+    int has_face = 0;
+    if (pad_chord_is_keep(chord) || !masks) {
+        return 0;
+    }
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if ((chord.buttons & pad_button_bit(button)) && !pad_button_is_modifier(button)) {
+            has_face = 1;
+            break;
+        }
+    }
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if ((chord.buttons & pad_button_bit(button)) == 0) {
+            continue;
+        }
+        if (has_face && pad_button_is_modifier(button)) {
+            continue;
+        }
+        mask |= masks->button[button];
+    }
+    return mask;
+}
+
+uint16_t pad_chord_flags(PadChord chord, const KeyMasks *masks, int second) {
+    int button;
+    uint16_t flags;
+    int has_face = 0;
+    if (pad_chord_is_keep(chord) || chord.buttons == 0 || !masks) {
+        return 0;
+    }
+    flags = second ? 0x0100u : 0x0001u;
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if ((chord.buttons & pad_button_bit(button)) && !pad_button_is_modifier(button)) {
+            has_face = 1;
+            break;
+        }
+    }
+    if (!has_face) {
+        return flags;
+    }
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        uint16_t flag;
+        if ((chord.buttons & pad_button_bit(button)) == 0 || !pad_button_is_modifier(button)) {
+            continue;
+        }
+        flag = masks->modifier_flag[button];
+        if (flag == 0) {
+            continue;
+        }
+        flags |= second ? (uint16_t)(flag << 8) : flag;
+    }
+    return flags;
+}
+
+static int write_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, const KeyEntrySnap *snap) {
+    return mem->write(mem->ctx, object + (uintptr_t)layout->flag_off, &snap->flag, sizeof(snap->flag)) &&
+           mem->write(mem->ctx, object + (uintptr_t)layout->pad_off, &snap->pad, sizeof(snap->pad)) &&
+           mem->write(mem->ctx, object + (uintptr_t)layout->pad2_off, &snap->pad2, sizeof(snap->pad2));
+}
+
+int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
+                    const KeyMasks *masks, const PadConfig *cfg,
+                    const KeyEntrySnap *original) {
+    int action;
+    if (!masks || !masks->ready || !cfg) {
+        return 0;
+    }
+    if (!cfg->enabled) {
+        return original ? key_restore_table(mem, pointers, layout, original) : 1;
+    }
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        const PadBind *bind = &cfg->bind[action];
+        int kb = pad_action_kb(action);
+        uint32_t object = 0;
+        KeyEntrySnap snap;
+        KeyEntrySnap next;
+        if (kb < 0 || kb >= KEY_TABLE_LEN || pad_chord_is_keep(bind->chord[0])) {
+            continue;
+        }
+        if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
+            return 0;
+        }
+        if (!key_read_entry(mem, object, layout, &snap)) {
+            return 0;
+        }
+        next = snap;
+        next.pad = pad_chord_mask(bind->chord[0], masks);
+        next.pad2 = 0;
+        next.flag = (uint16_t)(snap.flag & (uint16_t)~0x7F7Fu);
+        if (bind->chord[0].buttons != 0) {
+            next.flag |= pad_chord_flags(bind->chord[0], masks, 0);
+        }
+        if (bind->chord[1].buttons != 0 && !pad_chord_is_keep(bind->chord[1])) {
+            next.pad2 = pad_chord_mask(bind->chord[1], masks);
+            next.flag |= pad_chord_flags(bind->chord[1], masks, 1);
+        }
+        if (next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) {
+            if (!write_entry(mem, object, layout, &next)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+int key_restore_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
+                      const KeyEntrySnap *original) {
+    int kb;
+    if (!original) {
+        return 0;
+    }
+    for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
+        uint32_t object = 0;
+        if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
+            return 0;
+        }
+        if (!write_entry(mem, object, layout, &original[kb])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int pad_setting_matches(const uint32_t *setting, const KeyMasks *masks) {
+    if (!setting || !masks || !masks->ready) {
+        return 0;
+    }
+    if (setting[0x1B] != masks->button[BTN_A]) {
+        return 0;
+    }
+    if (setting[0x00] != masks->button[BTN_B] && setting[0x00] != masks->button[BTN_A]) {
+        return 0;
+    }
+    if (masks->button[BTN_X] && setting[0x09] != masks->button[BTN_X]) {
+        return 0;
+    }
+    if (masks->button[BTN_LB] && setting[0x08] != masks->button[BTN_LB]) {
+        return 0;
+    }
+    if (masks->button[BTN_START] && setting[0x02] != masks->button[BTN_START]) {
+        return 0;
+    }
+    return 1;
+}
+
+int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig *cfg) {
+    int action;
+    if (!setting || !masks || !cfg) {
+        return 0;
+    }
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        int slot = pad_action_pad_btn(action);
+        uint32_t mask;
+        if (slot < 0 || slot >= PAD_SETTING_COUNT || pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            continue;
+        }
+        if (!cfg->enabled) {
+            continue;
+        }
+        mask = pad_chord_mask(cfg->bind[action].chord[0], masks);
+        if (cfg->bind[action].chord[1].buttons != 0 && !pad_chord_is_keep(cfg->bind[action].chord[1])) {
+            mask |= pad_chord_mask(cfg->bind[action].chord[1], masks);
+        }
+        setting[slot] = mask;
+    }
+    return 1;
+}

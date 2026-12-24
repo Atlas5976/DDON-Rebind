@@ -1,0 +1,61 @@
+#ifndef KEYTABLE_H
+#define KEYTABLE_H
+
+#include "padbind.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KEY_TABLE_LEN 130
+#define KEY_OBJECT_SIZE 44
+#define PAD_SETTING_COUNT 57
+
+typedef struct KeyLayout {
+    int kbc_off;
+    int flag_off;
+    int pad_off;
+    int pad2_off;
+    int object_size;
+} KeyLayout;
+
+typedef struct KeyMem {
+    int (*read)(void *ctx, uintptr_t addr, void *dst, size_t size);
+    int (*write)(void *ctx, uintptr_t addr, const void *src, size_t size);
+    void *ctx;
+} KeyMem;
+
+typedef struct KeyMasks {
+    uint32_t button[PAD_BTN_COUNT];
+    uint16_t modifier_flag[PAD_BTN_COUNT];
+    int ready;
+} KeyMasks;
+
+typedef struct KeyEntrySnap {
+    uint16_t flag;
+    uint32_t pad;
+    uint32_t pad2;
+} KeyEntrySnap;
+
+const KeyLayout *key_layout_candidates(int *count);
+int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout);
+int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, KeyEntrySnap *snap);
+int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks);
+int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
+                    const KeyMasks *masks, const PadConfig *cfg,
+                    const KeyEntrySnap *original);
+int key_restore_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
+                      const KeyEntrySnap *original);
+int pad_setting_matches(const uint32_t *setting, const KeyMasks *masks);
+int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig *cfg);
+uint32_t pad_chord_mask(PadChord chord, const KeyMasks *masks);
+uint16_t pad_chord_flags(PadChord chord, const KeyMasks *masks, int second);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

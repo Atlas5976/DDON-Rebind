@@ -7,55 +7,74 @@
 extern "C" {
 #endif
 
-#define PAD_ACT_COUNT 20
-#define PAD_SRC_COUNT 21
+#define PAD_ACT_COUNT 33
+#define PAD_BTN_COUNT 16
+#define PAD_CHORD_ALT 2
 
 enum {
     ACT_JUMP = 0,
     ACT_INTERACT,
+    ACT_CONFIRM,
+    ACT_CANCEL,
+    ACT_GRAB,
     ACT_LIGHT,
     ACT_HEAVY,
+    ACT_SKILL1,
+    ACT_SKILL2,
+    ACT_SKILL3,
+    ACT_SKILL4,
+    ACT_CUSTOM1,
+    ACT_CUSTOM2,
+    ACT_CUSTOM3,
+    ACT_CUSTOM4,
+    ACT_CUSTOM_CHANGE,
     ACT_GUARD,
-    ACT_SKILLMOD,
-    ACT_MULTI,
-    ACT_QUICKCHAT,
     ACT_DASH,
     ACT_CAMRESET,
+    ACT_LOCKON,
+    ACT_SHOOT,
+    ACT_AVOID,
+    ACT_ROLL,
     ACT_MENU,
     ACT_CHAT,
+    ACT_MULTI,
+    ACT_QUICKCHAT,
     ACT_DPAD_UP,
     ACT_DPAD_DOWN,
     ACT_DPAD_LEFT,
     ACT_DPAD_RIGHT,
-    ACT_MOVE_X,
-    ACT_MOVE_Y,
-    ACT_CAM_X,
-    ACT_CAM_Y
+    ACT_MAIN_WEAPON,
+    ACT_SUB_WEAPON
 };
 
 enum {
-    SRC_NONE = 0,
-    SRC_A,
-    SRC_B,
-    SRC_X,
-    SRC_Y,
-    SRC_LB,
-    SRC_RB,
-    SRC_LT,
-    SRC_RT,
-    SRC_LS,
-    SRC_RS,
-    SRC_START,
-    SRC_BACK,
-    SRC_DPAD_UP,
-    SRC_DPAD_DOWN,
-    SRC_DPAD_LEFT,
-    SRC_DPAD_RIGHT,
-    SRC_LX,
-    SRC_LY,
-    SRC_RX,
-    SRC_RY
+    BTN_A = 0,
+    BTN_B,
+    BTN_X,
+    BTN_Y,
+    BTN_LB,
+    BTN_RB,
+    BTN_LT,
+    BTN_RT,
+    BTN_LS,
+    BTN_RS,
+    BTN_START,
+    BTN_BACK,
+    BTN_DPAD_UP,
+    BTN_DPAD_DOWN,
+    BTN_DPAD_LEFT,
+    BTN_DPAD_RIGHT
 };
+
+#define PAD_CHORD_KEEP 0xFFFFu
+
+typedef struct PadChord {
+    uint16_t buttons; /* bit N is BTN_*. PAD_CHORD_KEEP leaves the game binding alone. */
+} PadChord;
+
+typedef struct PadBind {
+    PadChord chord[PAD_CHORD_ALT];
+} PadBind;
 
 typedef struct PadState {
     uint16_t buttons;
@@ -70,30 +89,30 @@ typedef struct PadState {
 typedef struct PadConfig {
     int enabled;
     int trigger_threshold;
-    int left_deadzone;
-    int right_deadzone;
-    int invert[4]; /* move x, move y, camera x, camera y */
-    int bind[PAD_ACT_COUNT];
+    PadBind bind[PAD_ACT_COUNT];
 } PadConfig;
 
 void pad_config_defaults(PadConfig *cfg);
-int pad_action_is_axis(int action);
-int pad_source_is_axis(int source);
+void pad_config_game_layout(PadConfig *cfg);
 const char *pad_action_key(int action);
 const char *pad_action_label(int action);
-const char *pad_source_key(int source);
-const char *pad_source_label(int source);
 int pad_action_from_key(const char *key);
-int pad_source_from_key(const char *key);
-int pad_default_source(int action);
+int pad_action_kb(int action);
+int pad_action_pad_btn(int action);
+const char *pad_button_key(int button);
+const char *pad_button_label(int button);
+int pad_button_from_key(const char *key);
+int pad_button_is_modifier(int button);
+uint16_t pad_button_bit(int button);
+uint16_t pad_xinput_mask(int button);
 
-void pad_apply_deadzone(PadState *state, const PadConfig *cfg);
-int pad_source_down(const PadState *state, int source, const PadConfig *cfg);
-int16_t pad_source_axis(const PadState *state, int source);
-void pad_remap(const PadState *physical, PadState *virtual_state, const PadConfig *cfg);
-
-/* Returns 1 when the keystroke was rewritten. Stick diagonals are left alone. */
-int pad_remap_keystroke(uint16_t physical_vk, uint16_t *virtual_vk, const PadConfig *cfg);
+int pad_chord_is_keep(PadChord chord);
+int pad_chord_parse(const char *text, PadChord *chord);
+void pad_chord_format(PadChord chord, char *out, int out_size);
+int pad_bind_parse(const char *text, PadBind *bind);
+void pad_bind_format(const PadBind *bind, char *out, int out_size);
+int pad_chord_down(PadChord chord, const PadState *state, int trigger_threshold);
+int pad_bind_down(const PadBind *bind, const PadState *state, int trigger_threshold);
 
 #ifdef __cplusplus
 }

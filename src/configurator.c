@@ -1,6 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <commctrl.h>
 #include <xinput.h>
 
 #include "config.h"
@@ -14,13 +13,9 @@
 #define ID_CLEAR 1003
 #define ID_SAVE 1004
 #define ID_DEFAULT 1005
-#define ID_SWAP_AB 1006
-#define ID_SWAP_SHOULDERS 1007
+#define ID_GAME 1006
+#define ID_KEEP 1007
 #define ID_STATUS 1008
-#define ID_INVERT_MX 1010
-#define ID_INVERT_MY 1011
-#define ID_INVERT_CX 1012
-#define ID_INVERT_CY 1013
 #define ID_TIMER 1
 
 typedef DWORD(WINAPI *GetStateFn)(DWORD, XINPUT_STATE *);
@@ -34,6 +29,8 @@ static int g_binding_action = -1;
 static PadState g_prev;
 static int g_have_prev;
 static int g_status_locked;
+static uint16_t g_pending_mods;
+static int g_saw_mod;
 
 static void ini_path(void) {
     char module_path[MAX_PATH];
@@ -97,13 +94,41 @@ static int read_pad(PadState *state) {
     return 0;
 }
 
+static int button_down(const PadState *state, int button) {
+    uint16_t mask = pad_xinput_mask(button);
+    int threshold = g_cfg.trigger_threshold;
+    if (threshold < 1) {
+        threshold = 1;
+    }
+    if (button == BTN_LT) {
+        return state->lt >= threshold;
+    }
+    if (button == BTN_RT) {
+        return state->rt >= threshold;
+    }
+    return mask != 0 && (state->buttons & mask) != 0;
+}
+
+static uint16_t held_modifiers(const PadState *state) {
+    uint16_t mods = 0;
+    int button;
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if (pad_button_is_modifier(button) && button_down(state, button)) {
+            mods |= pad_button_bit(button);
+        }
+    }
+    return mods;
+}
+
 static void refresh_list(void) {
     int action;
     int selected = (int)SendMessageA(g_list, LB_GETCURSEL, 0, 0);
     SendMessageA(g_list, LB_RESETCONTENT, 0, 0);
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        char line[160];
-        wsprintfA(line, "%s    ->    %s", pad_action_label(action), pad_source_label(g_cfg.bind[action]));
+        char bind[96];
+        char line[180];
+        pad_bind_format(&g_cfg.bind[action], bind, (int)sizeof(bind));
+        wsprintfA(line, "%s    ->    %s", pad_action_label(action), bind);
         SendMessageA(g_list, LB_ADDSTRING, 0, (LPARAM)line);
     }
     if (selected < 0) {
@@ -117,29 +142,24 @@ static void set_status(const char *text) {
     g_status_locked = 1;
 }
 
-static int newly_pressed_source(const PadState *now, const PadState *prev, int axis_action) {
-    int source;
-    PadConfig probe = g_cfg;
-    for (source = SRC_A; source < PAD_SRC_COUNT; source++) {
-        int now_down;
-        int prev_down;
-        if (axis_action && !pad_source_is_axis(source)) {
-            continue;
-        }
-        if (!axis_action && pad_source_is_axis(source)) {
-            continue;
-        }
-        now_down = pad_source_down(now, source, &probe);
-        prev_down = pad_source_down(prev, source, &probe);
-        if (now_down && !prev_down) {
-            return source;
-        }
-    }
-    return SRC_NONE;
+static void finish_bind(uint16_t buttons) {
+    char bind[96];
+    char line[180];
+    g_cfg.bind[g_binding_action].chord[0].buttons = buttons;
+    g_cfg.bind[g_binding_action].chord[1].buttons = 0;
+    pad_bind_format(&g_cfg.bind[g_binding_action], bind, (int)sizeof(bind));
+    wsprintfA(line, "Bound %s to %s. Save to write ddo_padbind.ini.",
+              pad_action_label(g_binding_action), bind);
+    g_binding_action = -1;
+    g_pending_mods = 0;
+    g_saw_mod = 0;
+    refresh_list();
+    set_status(line);
 }
 
 static void poll_binding(void) {
     PadState now;
+    int button;
     if (!read_pad(&now)) {
         set_status("No XInput controller detected. Connect an Xbox-compatible pad.");
         g_have_prev = 0;
@@ -150,50 +170,31 @@ static void poll_binding(void) {
         g_have_prev = 1;
     }
     if (g_binding_action >= 0) {
-        int source = newly_pressed_source(&now, &g_prev, pad_action_is_axis(g_binding_action));
-        char line[160];
-        if (source != SRC_NONE) {
-            g_cfg.bind[g_binding_action] = source;
-            wsprintfA(line, "Bound %s to %s. Save to write ddo_padbind.ini.",
-                      pad_action_label(g_binding_action), pad_source_label(source));
-            g_binding_action = -1;
-            refresh_list();
-            set_status(line);
-        } else if (pad_action_is_axis(g_binding_action)) {
-            set_status("Move the stick you want to use for this axis.");
-        } else {
-            set_status("Press the button or pull the trigger you want to use.");
+        uint16_t mods = held_modifiers(&now);
+        if (mods) {
+            g_pending_mods |= mods;
+            g_saw_mod = 1;
         }
+        for (button = 0; button < PAD_BTN_COUNT; button++) {
+            if (pad_button_is_modifier(button)) {
+                continue;
+            }
+            if (button_down(&now, button) && !button_down(&g_prev, button)) {
+                finish_bind((uint16_t)(pad_button_bit(button) | g_pending_mods | mods));
+                g_prev = now;
+                return;
+            }
+        }
+        if (g_saw_mod && mods == 0) {
+            finish_bind(g_pending_mods);
+            g_prev = now;
+            return;
+        }
+        set_status("Press a button. Hold LB, RB, LT, RT, LS, or RS first for a combination.");
     } else if (!g_status_locked) {
-        SetWindowTextA(g_status, "Select an action, choose Bind, then press the control you want.");
+        SetWindowTextA(g_status, "Select an action, choose Bind, then press a button or a combination.");
     }
     g_prev = now;
-}
-
-static void apply_preset_swap_ab(void) {
-    g_cfg.bind[ACT_JUMP] = SRC_B;
-    g_cfg.bind[ACT_INTERACT] = SRC_A;
-}
-
-static void apply_preset_shoulders(void) {
-    g_cfg.bind[ACT_GUARD] = SRC_LT;
-    g_cfg.bind[ACT_MULTI] = SRC_LB;
-    g_cfg.bind[ACT_SKILLMOD] = SRC_RT;
-    g_cfg.bind[ACT_QUICKCHAT] = SRC_RB;
-}
-
-static void sync_invert_boxes(HWND hwnd) {
-    CheckDlgButton(hwnd, ID_INVERT_MX, g_cfg.invert[0] ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwnd, ID_INVERT_MY, g_cfg.invert[1] ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwnd, ID_INVERT_CX, g_cfg.invert[2] ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwnd, ID_INVERT_CY, g_cfg.invert[3] ? BST_CHECKED : BST_UNCHECKED);
-}
-
-static void read_invert_boxes(HWND hwnd) {
-    g_cfg.invert[0] = IsDlgButtonChecked(hwnd, ID_INVERT_MX) == BST_CHECKED;
-    g_cfg.invert[1] = IsDlgButtonChecked(hwnd, ID_INVERT_MY) == BST_CHECKED;
-    g_cfg.invert[2] = IsDlgButtonChecked(hwnd, ID_INVERT_CX) == BST_CHECKED;
-    g_cfg.invert[3] = IsDlgButtonChecked(hwnd, ID_INVERT_CY) == BST_CHECKED;
 }
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -201,27 +202,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     case WM_CREATE: {
         HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
         HWND label = CreateWindowA("STATIC",
-            "Dragon's Dogma Online reads a fixed controller layout. Bind each action to the control you want to press.",
-            WS_CHILD | WS_VISIBLE, 16, 12, 680, 32, hwnd, NULL, NULL, NULL);
+            "Each row is one game action. Jump and Confirm can both use A. Hold a shoulder or trigger with a button for a combination.",
+            WS_CHILD | WS_VISIBLE, 16, 12, 700, 36, hwnd, NULL, NULL, NULL);
         g_list = CreateWindowA("LISTBOX", NULL,
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY,
-            16, 52, 500, 360, hwnd, (HMENU)ID_LIST, NULL, NULL);
-        CreateWindowA("BUTTON", "Bind selected", WS_CHILD | WS_VISIBLE, 532, 52, 160, 28, hwnd, (HMENU)ID_BIND, NULL, NULL);
-        CreateWindowA("BUTTON", "Unbind selected", WS_CHILD | WS_VISIBLE, 532, 88, 160, 28, hwnd, (HMENU)ID_CLEAR, NULL, NULL);
-        CreateWindowA("BUTTON", "Default layout", WS_CHILD | WS_VISIBLE, 532, 136, 160, 28, hwnd, (HMENU)ID_DEFAULT, NULL, NULL);
-        CreateWindowA("BUTTON", "Swap A and B", WS_CHILD | WS_VISIBLE, 532, 172, 160, 28, hwnd, (HMENU)ID_SWAP_AB, NULL, NULL);
-        CreateWindowA("BUTTON", "Swap shoulders / triggers", WS_CHILD | WS_VISIBLE, 532, 208, 160, 28, hwnd, (HMENU)ID_SWAP_SHOULDERS, NULL, NULL);
-        CreateWindowA("BUTTON", "Save bindings", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 532, 256, 160, 32, hwnd, (HMENU)ID_SAVE, NULL, NULL);
-        CreateWindowA("BUTTON", "Invert move X", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 16, 424, 140, 22, hwnd, (HMENU)ID_INVERT_MX, NULL, NULL);
-        CreateWindowA("BUTTON", "Invert move Y", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 170, 424, 140, 22, hwnd, (HMENU)ID_INVERT_MY, NULL, NULL);
-        CreateWindowA("BUTTON", "Invert camera X", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 324, 424, 150, 22, hwnd, (HMENU)ID_INVERT_CX, NULL, NULL);
-        CreateWindowA("BUTTON", "Invert camera Y", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 490, 424, 150, 22, hwnd, (HMENU)ID_INVERT_CY, NULL, NULL);
-        g_status = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE, 16, 460, 680, 36, hwnd, (HMENU)ID_STATUS, NULL, NULL);
+            16, 56, 520, 420, hwnd, (HMENU)ID_LIST, NULL, NULL);
+        CreateWindowA("BUTTON", "Bind selected", WS_CHILD | WS_VISIBLE, 552, 56, 170, 28, hwnd, (HMENU)ID_BIND, NULL, NULL);
+        CreateWindowA("BUTTON", "Unbind selected", WS_CHILD | WS_VISIBLE, 552, 92, 170, 28, hwnd, (HMENU)ID_CLEAR, NULL, NULL);
+        CreateWindowA("BUTTON", "Leave game default", WS_CHILD | WS_VISIBLE, 552, 128, 170, 28, hwnd, (HMENU)ID_KEEP, NULL, NULL);
+        CreateWindowA("BUTTON", "A jumps and confirms", WS_CHILD | WS_VISIBLE, 552, 176, 170, 28, hwnd, (HMENU)ID_DEFAULT, NULL, NULL);
+        CreateWindowA("BUTTON", "Game button layout", WS_CHILD | WS_VISIBLE, 552, 212, 170, 28, hwnd, (HMENU)ID_GAME, NULL, NULL);
+        CreateWindowA("BUTTON", "Save bindings", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 552, 260, 170, 32, hwnd, (HMENU)ID_SAVE, NULL, NULL);
+        g_status = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE, 16, 488, 700, 36, hwnd, (HMENU)ID_STATUS, NULL, NULL);
         SendMessageA(label, WM_SETFONT, (WPARAM)font, TRUE);
         SendMessageA(g_list, WM_SETFONT, (WPARAM)font, TRUE);
         SendMessageA(g_status, WM_SETFONT, (WPARAM)font, TRUE);
         refresh_list();
-        sync_invert_boxes(hwnd);
         SetTimer(hwnd, ID_TIMER, 30, NULL);
         return 0;
     }
@@ -232,41 +228,44 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
             if (selected >= 0) {
                 g_binding_action = selected;
                 g_have_prev = 0;
+                g_pending_mods = 0;
+                g_saw_mod = 0;
                 g_status_locked = 0;
-                set_status(pad_action_is_axis(selected)
-                    ? "Move the stick you want to use for this axis."
-                    : "Press the button or pull the trigger you want to use.");
+                set_status("Press a button. Hold LB, RB, LT, RT, LS, or RS first for a combination.");
             }
             return 0;
         }
         case ID_CLEAR: {
             int selected = (int)SendMessageA(g_list, LB_GETCURSEL, 0, 0);
             if (selected >= 0) {
-                g_cfg.bind[selected] = SRC_NONE;
+                g_cfg.bind[selected].chord[0].buttons = 0;
+                g_cfg.bind[selected].chord[1].buttons = 0;
+                refresh_list();
+            }
+            return 0;
+        }
+        case ID_KEEP: {
+            int selected = (int)SendMessageA(g_list, LB_GETCURSEL, 0, 0);
+            if (selected >= 0) {
+                g_cfg.bind[selected].chord[0].buttons = PAD_CHORD_KEEP;
+                g_cfg.bind[selected].chord[1].buttons = 0;
                 refresh_list();
             }
             return 0;
         }
         case ID_DEFAULT:
             pad_config_defaults(&g_cfg);
-            sync_invert_boxes(hwnd);
             refresh_list();
-            set_status("Restored the game's default controller layout.");
+            set_status("A is bound to both Jump and Confirm. Save bindings to apply this in game.");
             return 0;
-        case ID_SWAP_AB:
-            apply_preset_swap_ab();
+        case ID_GAME:
+            pad_config_game_layout(&g_cfg);
             refresh_list();
-            set_status("A and B are swapped. Save bindings to apply this in game.");
-            return 0;
-        case ID_SWAP_SHOULDERS:
-            apply_preset_shoulders();
-            refresh_list();
-            set_status("Shoulders and triggers are swapped. Save bindings to apply this in game.");
+            set_status("Confirm is on B and Cancel is on A, matching the game's usual layout.");
             return 0;
         case ID_SAVE:
-            read_invert_boxes(hwnd);
             if (pad_config_save(g_ini_path, &g_cfg)) {
-                set_status("Saved ddo_padbind.ini. The running game reloads it on the next controller poll.");
+                set_status("Saved ddo_padbind.ini. The running game reloads it and writes the action tables.");
             } else {
                 set_status("Could not write ddo_padbind.ini next to this program.");
             }
@@ -314,7 +313,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prev, LPSTR cmd, int show) {
 
     hwnd = CreateWindowA("DDOPadBindWindow", "DDO Pad Bind",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 730, 550, NULL, NULL, instance, NULL);
+        CW_USEDEFAULT, CW_USEDEFAULT, 760, 580, NULL, NULL, instance, NULL);
     ShowWindow(hwnd, show);
 
     while (GetMessageA(&msg, NULL, 0, 0)) {
