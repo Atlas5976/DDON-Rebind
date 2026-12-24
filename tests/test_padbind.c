@@ -1,3 +1,4 @@
+#include "../src/capture.h"
 #include "../src/config.h"
 #include "../src/keytable.h"
 #include "../src/padbind.h"
@@ -85,6 +86,44 @@ int main(void) {
     expect(!pad_chord_down(chord, &state, 30), "X alone does not fire LB+X");
     state.buttons = 0x4100;
     expect(pad_chord_down(chord, &state, 30), "LB held with X fires the chord");
+
+    {
+        PadCapture capture;
+        PadChord captured;
+        memset(&state, 0, sizeof(state));
+        state.buttons = 0x1000;
+        pad_capture_start(&capture, 30);
+        expect(pad_capture_update(&capture, &state, 1000) == PAD_CAPTURE_WAIT_RELEASE,
+               "capture waits for the select press to be released");
+        memset(&state, 0, sizeof(state));
+        expect(pad_capture_update(&capture, &state, 1100) == PAD_CAPTURE_LISTEN, "capture starts listening after release");
+        state.buttons = 0x0100;
+        expect(pad_capture_update(&capture, &state, 1400) == PAD_CAPTURE_LISTEN, "holding LB keeps listening");
+        state.buttons = 0x4100;
+        expect(pad_capture_update(&capture, &state, 1600) == PAD_CAPTURE_LISTEN, "adding X while LB is held keeps listening");
+        memset(&state, 0, sizeof(state));
+        expect(pad_capture_update(&capture, &state, 1800) == PAD_CAPTURE_DONE, "releasing the held chord finishes capture");
+        captured.buttons = capture.chord;
+        pad_chord_format(captured, text, (int)sizeof(text));
+        expect(strcmp(text, "LB+X") == 0, "held LB and X become the chord LB+X");
+
+        pad_capture_start(&capture, 30);
+        memset(&state, 0, sizeof(state));
+        pad_capture_update(&capture, &state, 0);
+        expect(pad_capture_update(&capture, &state, 5000) == PAD_CAPTURE_TIMEOUT,
+               "five seconds with no controller input leaves the binding unchanged");
+
+        pad_capture_start(&capture, 30);
+        pad_capture_update(&capture, &state, 0);
+        state.lt = 200;
+        state.buttons = 0x1000;
+        pad_capture_update(&capture, &state, 200);
+        expect(pad_capture_update(&capture, &state, 5200) == PAD_CAPTURE_DONE,
+               "a chord still held when the five seconds end is kept");
+        captured.buttons = capture.chord;
+        pad_chord_format(captured, text, (int)sizeof(text));
+        expect(strcmp(text, "LT+A") == 0, "held trigger and A become LT+A");
+    }
 
     expect(pad_bind_parse("A|LB+A", &bind), "parse alternate bind");
     pad_bind_format(&bind, text, (int)sizeof(text));

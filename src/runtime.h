@@ -11,5 +11,7 @@ void pad_runtime_reload(void);
 const PadConfig *pad_runtime_config(void);
 void pad_runtime_apply_state(XINPUT_STATE *state);
 int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke);
+int pad_runtime_bind_action(int action, PadChord chord);
+void pad_runtime_log(const char *text);
 
 #endif

@@ -113,6 +113,7 @@ int pad_bind_parse(const char *text, PadBind *bind);
 void pad_bind_format(const PadBind *bind, char *out, int out_size);
 int pad_chord_down(PadChord chord, const PadState *state, int trigger_threshold);
 int pad_bind_down(const PadBind *bind, const PadState *state, int trigger_threshold);
+uint16_t pad_state_bits(const PadState *state, int trigger_threshold);
 
 #ifdef __cplusplus
 }

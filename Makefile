@@ -7,8 +7,8 @@ CFLAGS := -O2 -Wall -Wextra -std=c11
 MINGW_CFLAGS := -O2 -Wall -Wextra -std=c11 -DWINVER=0x0601 -D_WIN32_WINNT=0x0601
 MINGW_LDFLAGS := -static-libgcc -Wl,--kill-at
 
-CORE := src/padbind.c src/config.c src/keytable.c
-HOOK := src/runtime.c src/gamehook.c
+CORE := src/padbind.c src/config.c src/keytable.c src/capture.c
+HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c
 
 .PHONY: all test windows linux clean
 
@@ -17,7 +17,7 @@ all: test windows linux
 test: $(BUILD)/test_padbind
 	$(BUILD)/test_padbind
 
-$(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h src/keytable.h
+$(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h src/keytable.h src/capture.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_padbind.c $(CORE)
 
@@ -34,13 +34,13 @@ $(DIST)/ddo-padbind-wine: tools/ddo-padbind-wine.sh
 	cp $< $@
 	chmod +x $@
 
-$(DIST)/xinput1_3.dll: src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def
+$(DIST)/xinput1_3.dll: src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def src/ingamemenu.h src/capture.h
 	mkdir -p $(DIST)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS)
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
-$(DIST)/DDOPadBind.asi: src/asi.c $(HOOK) $(CORE)
+$(DIST)/DDOPadBind.asi: src/asi.c $(HOOK) $(CORE) src/ingamemenu.h src/capture.h
 	mkdir -p $(DIST)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/asi.c $(HOOK) $(CORE) $(MINGW_LDFLAGS)
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/asi.c $(HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
 $(DIST)/DDOPadBind.exe: src/configurator.c src/padbind.c src/config.c
 	mkdir -p $(DIST)

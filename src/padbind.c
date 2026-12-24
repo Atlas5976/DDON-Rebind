@@ -388,3 +388,17 @@ int pad_bind_down(const PadBind *bind, const PadState *state, int trigger_thresh
     return pad_chord_down(bind->chord[0], state, trigger_threshold) ||
            pad_chord_down(bind->chord[1], state, trigger_threshold);
 }
+
+uint16_t pad_state_bits(const PadState *state, int trigger_threshold) {
+    uint16_t bits = 0;
+    int button;
+    if (!state) {
+        return 0;
+    }
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if (button_down(state, button, trigger_threshold)) {
+            bits |= pad_button_bit(button);
+        }
+    }
+    return bits;
+}

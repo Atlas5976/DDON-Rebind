@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "gamehook.h"
+#include "ingamemenu.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -47,6 +48,20 @@ static void read_stamp(FILETIME *stamp) {
     }
 }
 
+void pad_runtime_log(const char *text) {
+    FILE *file;
+    if (!text || !g_log_path[0]) {
+        return;
+    }
+    file = fopen(g_log_path, "ab");
+    if (!file) {
+        return;
+    }
+    fprintf(file, "%s\r\n", text);
+    fflush(file);
+    fclose(file);
+}
+
 void pad_runtime_reload(void) {
     PadConfig loaded;
     if (!pad_config_load(g_path, &loaded)) {
@@ -67,6 +82,7 @@ void pad_runtime_init(HMODULE module) {
     config_path();
     gamehook_start(g_log_path);
     pad_runtime_reload();
+    ingamemenu_start(g_log_path);
     g_ready = 1;
 }
 
@@ -84,13 +100,39 @@ const PadConfig *pad_runtime_config(void) {
     return &g_cfg;
 }
 
+int pad_runtime_bind_action(int action, PadChord chord) {
+    if (!g_ready || action < 0 || action >= PAD_ACT_COUNT) {
+        return 0;
+    }
+    EnterCriticalSection(&g_lock);
+    g_cfg.bind[action].chord[0] = chord;
+    g_cfg.bind[action].chord[1].buttons = 0;
+    if (!pad_config_save(g_path, &g_cfg)) {
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    gamehook_set_config(&g_cfg);
+    read_stamp(&g_stamp);
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
 void pad_runtime_apply_state(XINPUT_STATE *state) {
-    (void)state;
     pad_runtime_config();
+    if (!state || !ingamemenu_captures_input()) {
+        return;
+    }
+    state->Gamepad.wButtons = 0;
+    state->Gamepad.bLeftTrigger = 0;
+    state->Gamepad.bRightTrigger = 0;
+    state->Gamepad.sThumbLX = 0;
+    state->Gamepad.sThumbLY = 0;
+    state->Gamepad.sThumbRX = 0;
+    state->Gamepad.sThumbRY = 0;
 }
 
 int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke) {
     (void)keystroke;
     pad_runtime_config();
-    return 1;
+    return !ingamemenu_captures_input();
 }

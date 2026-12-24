@@ -1,6 +1,6 @@
 # DDO Pad Bind
 
-Action binding for the Windows PC client of Dragon's Dogma Online. The game is built on MT Framework. System Config > Key Config remaps keyboard and mouse only, and the client `config.ini` stores display and graphics settings.
+Action binding for the Windows PC client of Dragon's Dogma Online. The game is built on MT Framework. System Config > Input has a Calibration button, and Key Config remaps keyboard and mouse only. The client `config.ini` stores display and graphics settings.
 
 The client already keeps jump, confirm, cancel, interact, and the other controls as separate actions. This addon writes those action tables in the running game. One button can drive more than one action, and an action can require a combination such as `LB+X`.
 
@@ -72,6 +72,15 @@ Bind actions on Linux with the native tool, from the game folder:
 ```
 
 `bind` reads a Linux gamepad from `/dev/input`. If the device cannot be opened, add your user to the `input` group or use `set` with the button name. Running `./ddo-padbind` with no command starts an interactive prompt.
+
+## Bind actions in the game
+
+1. Open Options, then System Config, then Input.
+2. Controller Actions appears below the Calibration button. It stays hidden inside Key Config and on the Calibration screen.
+3. Click Controller Actions, or press the right stick and then Confirm.
+4. Select an action. The menu waits 5 seconds for the controller the game is using.
+5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately.
+6. Cancel returns to the action list, and Cancel again returns to Input.
 
 ## Bind actions
 
