@@ -76,7 +76,7 @@ Bind actions on Linux with the native tool, from the game folder:
 ## Bind actions in the game
 
 1. Open Options, then System Config, then Input.
-2. Controller Actions appears below the Calibration button. It stays hidden inside Key Config and on the Calibration screen.
+2. Controller Actions appears below the Calibration button. It stays hidden inside Key Config and on the Calibration screen. If it is missing, `ddo_padbind.log` should show `controller actions menu ready`, then `menu markers` with `calibration=1`, then `controller actions entry drawn`.
 3. Click Controller Actions, or press the right stick and then Confirm.
 4. Select an action. The menu waits 5 seconds for the controller the game is using.
 5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately.
@@ -96,7 +96,7 @@ Bind actions on Linux with the native tool, from the game folder:
 
 The game checks a combination as held modifiers plus the action button. Two face buttons together are not a combination the client can require, so the binder records one action button and any modifiers held with it.
 
-Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should show `worker started`, then `scanning for the game action tables`, then `action bindings applied`. The tables appear after the client finishes loading its key preset, so `waiting for the game action tables` can appear until that load finishes. A `scanning at=` line means the search is still moving through memory. If the log stops at `addon loaded`, the worker thread did not start.
+Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should show `worker started`, then `scanning for the game action tables`, then `action bindings applied`. On System Config > Input it should also show `input calibration row found` and `controller actions entry drawn`. The tables appear after the client finishes loading its key preset, so `waiting for the game action tables` can appear until that load finishes. A `scanning at=` line means the search is still moving through memory. If the log stops at `addon loaded`, the worker thread did not start.
 
 ## Build
 

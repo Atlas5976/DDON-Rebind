@@ -10,22 +10,32 @@
 
 #include <d3d9.h>
 #include <dinput.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #define MENU_ROWS 12
 #define PANEL_W 560
 #define PANEL_H 520
-#define ENTRY_W 420
-#define ENTRY_H 40
-#define SCAN_BUDGET_MS 20
+#define ENTRY_W 460
+#define ENTRY_H 44
+#define SCAN_BUDGET_MS 40
 #define SCREEN_SCANNING -1
 #define SCREEN_NONE 0
 #define SCREEN_INPUT 1
 #define SCREEN_BLOCKED 2
+#define DTI_KEY_MENU 0
+#define DTI_KEY_GUI 1
+#define DTI_CAL_MENU 2
+#define DTI_CAL_GUI 3
+#define DTI_OPTION 4
+#define DTI_COUNT 5
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
+typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
 typedef HRESULT(WINAPI *ResetFn)(IDirect3DDevice9 *, D3DPRESENT_PARAMETERS *);
+typedef HRESULT(WINAPI *D3DCreateDeviceFn)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *,
+                                           IDirect3DDevice9 **);
 typedef HRESULT(WINAPI *DirectInput8CreateFn)(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN);
 typedef HRESULT(WINAPI *CreateDeviceFn)(IDirectInput8 *, REFGUID, IDirectInputDevice8 **, LPUNKNOWN);
 typedef HRESULT(WINAPI *GetDeviceStateFn)(IDirectInputDevice8 *, DWORD, LPVOID);
@@ -72,10 +82,15 @@ static int g_mouse_was;
 static HWND g_game_window;
 
 static EndSceneFn g_end_scene;
+static PresentFn g_present;
 static ResetFn g_reset;
+static D3DCreateDeviceFn g_d3d_create_device;
 static IDirect3DTexture9 *g_texture;
 static IDirect3DDevice9 *g_texture_device;
 static int g_draw_ready;
+static int g_drew_frame;
+static int g_logged_d3d_fail;
+static int g_logged_texture_fail;
 
 static DirectInput8CreateFn g_dinput_create;
 static CreateDeviceFn g_create_device;
@@ -85,17 +100,23 @@ static GetDeviceDataFn g_get_device_data;
 static GetStateFn g_get_state;
 static HMODULE g_xinput;
 
-static const char *const k_calibration_captions[] = {"Calibration", "キャリブレーション"};
-static const wchar_t *const k_calibration_captions_w[] = {L"Calibration", L"キャリブレーション"};
-static const char *const k_input_page_captions[] = {"Cursor Speed"};
-static const wchar_t *const k_input_page_captions_w[] = {L"Cursor Speed", L"カーソル速度"};
-static const char *const k_blocked_captions[] = {"Default Keys", "Check Buttons", "This key can't be changed"};
-static const wchar_t *const k_blocked_captions_w[] = {L"Default Keys", L"Check Buttons", L"This key can't be changed"};
+static const char *const k_calibration_captions[] = {"Calibration", "ボタンの配置", "キャリブレーション"};
+static const char *const k_input_page_captions[] = {"Cursor Speed", "カーソル速度", "Camera Speed",
+                                                    "マウスのカメラ回転速度", "Input Device", "操作デバイス",
+                                                    "Mouse & Keyboard Settings", "マウス・キーボード操作設定"};
+static const char *const k_dti_names[DTI_COUNT] = {"cMenuKeyConfig", "uGUIKeyConfig", "cMenuButtonCalibration",
+                                                  "uGUICalibration", "uGUIOption"};
 
 static uintptr_t g_scan_addr;
 static int g_seen_calibration;
 static int g_seen_input_page;
-static int g_seen_blocked;
+static uintptr_t g_dti[DTI_COUNT];
+static int g_dti_ready;
+static int g_menu_count[DTI_COUNT];
+static int g_menu_floor[DTI_COUNT];
+static int g_menu_floor_ready;
+static int g_option_count_live;
+static int g_last_screen = SCREEN_SCANNING;
 
 static void log_line(const char *text) {
     FILE *file;
@@ -174,10 +195,14 @@ static int caption_boundary(unsigned char ch) {
     return ch < 0x30 || (ch > 0x39 && ch < 0x41) || (ch > 0x5A && ch < 0x61) || ch > 0x7A;
 }
 
+static int caption_end(unsigned char ch) {
+    return ch == 0 || caption_boundary(ch);
+}
+
 static int match_ascii(const unsigned char *buf, size_t size, size_t at, const char *text) {
     size_t n = strlen(text);
     size_t i;
-    if (at + n >= size) {
+    if (n == 0 || at + n > size) {
         return 0;
     }
     for (i = 0; i < n; i++) {
@@ -185,42 +210,47 @@ static int match_ascii(const unsigned char *buf, size_t size, size_t at, const c
             return 0;
         }
     }
-    if (buf[at + n] != 0) {
+    if (at + n < size && !caption_end(buf[at + n])) {
         return 0;
     }
-    if (at > 0 && !caption_boundary(buf[at - 1])) {
+    if (at > 0 && !caption_boundary(buf[at - 1]) && buf[at - 1] != (unsigned char)n) {
         return 0;
     }
     return 1;
 }
 
-static int match_wide(const unsigned char *buf, size_t size, size_t at, const wchar_t *text) {
-    size_t n = 0;
-    size_t i;
-    while (text[n]) {
+static int match_wide_utf8(const unsigned char *buf, size_t size, size_t at, const char *text) {
+    wchar_t wide[64];
+    int n;
+    int i;
+    if (!text || MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, 64) <= 1) {
+        return 0;
+    }
+    n = 0;
+    while (wide[n]) {
         n++;
     }
-    if ((at & 1u) != 0 || at + (n + 1) * 2 > size) {
+    if (at + (size_t)(n + 1) * 2 > size) {
         return 0;
     }
     for (i = 0; i < n; i++) {
         wchar_t ch;
-        memcpy(&ch, buf + at + i * 2, 2);
-        if (ch != text[i]) {
+        memcpy(&ch, buf + at + (size_t)i * 2, 2);
+        if (ch != wide[i]) {
             return 0;
         }
     }
     {
         wchar_t end = 1;
-        memcpy(&end, buf + at + n * 2, 2);
-        if (end != 0) {
+        memcpy(&end, buf + at + (size_t)n * 2, 2);
+        if (end != 0 && !(end < 128 && caption_boundary((unsigned char)end))) {
             return 0;
         }
     }
     if (at >= 2) {
         wchar_t prev = 0;
         memcpy(&prev, buf + at - 2, 2);
-        if (prev < 128 && !caption_boundary((unsigned char)prev)) {
+        if (prev < 128 && !caption_boundary((unsigned char)prev) && prev != (wchar_t)n) {
             return 0;
         }
     }
@@ -248,20 +278,10 @@ static int range_overlaps(uintptr_t start, uintptr_t end, uintptr_t other_base, 
     return other_end > other_base && start < other_end && end > other_base;
 }
 
-static int caption_in_list_ascii(const unsigned char *buf, size_t size, size_t at, const char *const *list, int count) {
+static int caption_in_list(const unsigned char *buf, size_t size, size_t at, const char *const *list, int count) {
     int ncap;
     for (ncap = 0; ncap < count; ncap++) {
-        if (match_ascii(buf, size, at, list[ncap])) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int caption_in_list_wide(const unsigned char *buf, size_t size, size_t at, const wchar_t *const *list, int count) {
-    int ncap;
-    for (ncap = 0; ncap < count; ncap++) {
-        if (match_wide(buf, size, at, list[ncap])) {
+        if (match_ascii(buf, size, at, list[ncap]) || match_wide_utf8(buf, size, at, list[ncap])) {
             return 1;
         }
     }
@@ -269,7 +289,116 @@ static int caption_in_list_wide(const unsigned char *buf, size_t size, size_t at
 }
 
 static int caption_start(unsigned char ch) {
-    return ch == 'C' || ch == 'D' || ch == 'T' || ch == 'c' || ch == 0xE3;
+    return ch == 'C' || ch == 'I' || ch == 'M' || ch == 'c' || ch >= 0x80;
+}
+
+static int pointer_readable(uintptr_t address) {
+    MEMORY_BASIC_INFORMATION mem;
+    if (!address || !VirtualQuery((void *)address, &mem, sizeof(mem))) {
+        return 0;
+    }
+    return mem.State == MEM_COMMIT && region_readable(mem.Protect);
+}
+
+static uintptr_t find_ascii_in_module(uintptr_t base, uintptr_t end, const char *text) {
+    size_t n = strlen(text);
+    uintptr_t at = base;
+    while (at + n < end) {
+        unsigned char buf[4096];
+        size_t want = end - at;
+        size_t i;
+        if (want > sizeof(buf)) {
+            want = sizeof(buf);
+        }
+        if (!ReadProcessMemory(GetCurrentProcess(), (void *)at, buf, want, NULL)) {
+            at += 4096;
+            continue;
+        }
+        for (i = 0; i + n < want; i++) {
+            if (buf[i] == (unsigned char)text[0] && memcmp(buf + i, text, n) == 0 && buf[i + n] == 0 &&
+                (i == 0 || buf[i - 1] == 0)) {
+                return at + i;
+            }
+        }
+        if (want < sizeof(buf)) {
+            break;
+        }
+        at += want - n;
+    }
+    return 0;
+}
+
+static uintptr_t find_dti(uintptr_t base, uintptr_t end, uintptr_t name) {
+    uintptr_t at = base;
+    if (!name) {
+        return 0;
+    }
+    while (at + 8 < end) {
+        unsigned char buf[4096];
+        size_t want = end - at;
+        size_t i;
+        if (want > sizeof(buf)) {
+            want = sizeof(buf);
+        }
+        if (!ReadProcessMemory(GetCurrentProcess(), (void *)at, buf, want, NULL)) {
+            at += 4096;
+            continue;
+        }
+        for (i = 0; i + 8 <= want; i += 4) {
+            uint32_t value = 0;
+            uintptr_t candidate;
+            uint32_t vtable = 0;
+            memcpy(&value, buf + i, 4);
+            if (value != (uint32_t)name) {
+                continue;
+            }
+            candidate = at + i;
+            if (candidate < base + 4) {
+                continue;
+            }
+            candidate -= 4;
+            if (!ReadProcessMemory(GetCurrentProcess(), (void *)candidate, &vtable, 4, NULL)) {
+                continue;
+            }
+            if (pointer_readable(vtable)) {
+                return candidate;
+            }
+        }
+        if (want < sizeof(buf)) {
+            break;
+        }
+        at += want - 4;
+    }
+    return 0;
+}
+
+static void discover_menu_dtis(void) {
+    uintptr_t base;
+    uintptr_t end;
+    int i;
+    int found = 0;
+    if (g_dti_ready) {
+        return;
+    }
+    module_range(GetModuleHandleA(NULL), &base, &end);
+    if (end <= base) {
+        return;
+    }
+    for (i = 0; i < DTI_COUNT; i++) {
+        uintptr_t name = find_ascii_in_module(base, end, k_dti_names[i]);
+        g_dti[i] = find_dti(base, end, name);
+        if (g_dti[i]) {
+            found++;
+        }
+    }
+    g_dti_ready = 1;
+    if (found) {
+        char line[96];
+        snprintf(line, sizeof(line), "menu type records found=%d", found);
+        log_line(line);
+    } else {
+        log_line("menu type records not found");
+    }
 }
 
 static void note_captions(const unsigned char *buf, size_t want) {
@@ -279,33 +408,63 @@ static void note_captions(const unsigned char *buf, size_t want) {
             continue;
         }
         if (!g_seen_calibration &&
-            (caption_in_list_ascii(buf, want, i, k_calibration_captions,
-                                   (int)(sizeof(k_calibration_captions) / sizeof(k_calibration_captions[0]))) ||
-             caption_in_list_wide(buf, want, i, k_calibration_captions_w,
-                                  (int)(sizeof(k_calibration_captions_w) / sizeof(k_calibration_captions_w[0]))))) {
+            caption_in_list(buf, want, i, k_calibration_captions,
+                            (int)(sizeof(k_calibration_captions) / sizeof(k_calibration_captions[0])))) {
             g_seen_calibration = 1;
         }
         if (!g_seen_input_page &&
-            (caption_in_list_ascii(buf, want, i, k_input_page_captions,
-                                   (int)(sizeof(k_input_page_captions) / sizeof(k_input_page_captions[0]))) ||
-             caption_in_list_wide(buf, want, i, k_input_page_captions_w,
-                                  (int)(sizeof(k_input_page_captions_w) / sizeof(k_input_page_captions_w[0]))))) {
+            caption_in_list(buf, want, i, k_input_page_captions,
+                            (int)(sizeof(k_input_page_captions) / sizeof(k_input_page_captions[0])))) {
             g_seen_input_page = 1;
         }
-        if (!g_seen_blocked &&
-            (caption_in_list_ascii(buf, want, i, k_blocked_captions,
-                                   (int)(sizeof(k_blocked_captions) / sizeof(k_blocked_captions[0]))) ||
-             caption_in_list_wide(buf, want, i, k_blocked_captions_w,
-                                  (int)(sizeof(k_blocked_captions_w) / sizeof(k_blocked_captions_w[0]))))) {
-            g_seen_blocked = 1;
-        }
-        if (g_seen_calibration && g_seen_input_page && g_seen_blocked) {
-            return;
+        if (g_seen_calibration && g_seen_input_page) {
+            break;
         }
     }
 }
 
-/* Input page is Calibration plus Cursor Speed. Key Config and the Calibration wizard hide the entry. */
+static void note_menu_objects(const unsigned char *buf, size_t want, uintptr_t at) {
+    size_t i;
+    int slot;
+    if (!g_dti_ready) {
+        return;
+    }
+    for (i = 0; i + 4 <= want; i += 4) {
+        uint32_t value = 0;
+        memcpy(&value, buf + i, 4);
+        if (!value) {
+            continue;
+        }
+        for (slot = 0; slot < DTI_COUNT; slot++) {
+            if (g_dti[slot] && value == (uint32_t)g_dti[slot]) {
+                g_menu_count[slot]++;
+            }
+        }
+    }
+    (void)at;
+}
+
+static int menu_is_open(int slot) {
+    if (!g_menu_floor_ready || !g_dti[slot]) {
+        return 0;
+    }
+    return g_menu_count[slot] > g_menu_floor[slot];
+}
+
+static void remember_menu_floor(void) {
+    int slot;
+    for (slot = 0; slot < DTI_COUNT; slot++) {
+        if (!g_menu_floor_ready || g_menu_count[slot] < g_menu_floor[slot]) {
+            g_menu_floor[slot] = g_menu_count[slot];
+        }
+    }
+    g_menu_floor_ready = 1;
+    if (menu_is_open(DTI_OPTION)) {
+        g_option_count_live = 1;
+    }
+}
+
+/* Input page is Calibration plus another Input label. Key Config and Calibration hide only while those menus are live. */
 static int scan_input_captions(void) {
     SYSTEM_INFO info;
     uintptr_t limit;
@@ -316,6 +475,7 @@ static int scan_input_captions(void) {
     uintptr_t self_end;
     HMODULE self = NULL;
 
+    discover_menu_dtis();
     module_range(GetModuleHandleA(NULL), &game_base, &game_end);
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        (LPCSTR)ingamemenu_start, &self);
@@ -324,10 +484,13 @@ static int scan_input_captions(void) {
     GetSystemInfo(&info);
     limit = (uintptr_t)info.lpMaximumApplicationAddress;
     if (g_scan_addr < (uintptr_t)info.lpMinimumApplicationAddress) {
+        int slot;
         g_scan_addr = (uintptr_t)info.lpMinimumApplicationAddress;
         g_seen_calibration = 0;
         g_seen_input_page = 0;
-        g_seen_blocked = 0;
+        for (slot = 0; slot < DTI_COUNT; slot++) {
+            g_menu_count[slot] = 0;
+        }
     }
 
     while (g_scan_addr < limit && GetTickCount() - started < SCAN_BUDGET_MS) {
@@ -357,6 +520,7 @@ static int scan_input_captions(void) {
                     break;
                 }
                 note_captions(buf, want);
+                note_menu_objects(buf, want, at);
                 if (want < sizeof(buf)) {
                     break;
                 }
@@ -371,19 +535,31 @@ static int scan_input_captions(void) {
     }
     if (g_scan_addr >= limit) {
         int screen = SCREEN_NONE;
-        if (g_seen_blocked) {
+        int hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
+                     menu_is_open(DTI_CAL_GUI);
+        remember_menu_floor();
+        hidden = menu_is_open(DTI_KEY_MENU) || menu_is_open(DTI_KEY_GUI) || menu_is_open(DTI_CAL_MENU) ||
+                 menu_is_open(DTI_CAL_GUI);
+        if (hidden) {
             screen = SCREEN_BLOCKED;
-        } else if (g_seen_calibration && g_seen_input_page) {
+        } else if (g_seen_calibration && g_seen_input_page && (!g_option_count_live || menu_is_open(DTI_OPTION))) {
             screen = SCREEN_INPUT;
         }
-        if (screen == SCREEN_NONE && !g_logged_miss) {
+        if (screen != g_last_screen) {
+            char line[192];
+            snprintf(line, sizeof(line),
+                     "menu markers calibration=%d input=%d keyconfig=%d calibration_menu=%d option=%d screen=%d",
+                     g_seen_calibration, g_seen_input_page,
+                     g_menu_count[DTI_KEY_MENU] + g_menu_count[DTI_KEY_GUI],
+                     g_menu_count[DTI_CAL_MENU] + g_menu_count[DTI_CAL_GUI], g_menu_count[DTI_OPTION], screen);
+            log_line(line);
+            g_last_screen = screen;
+        }
+        if (screen == SCREEN_NONE && !g_seen_calibration && !g_logged_miss) {
             log_line("system config input captions not found");
             g_logged_miss = 1;
         }
         g_scan_addr = 0;
-        g_seen_calibration = 0;
-        g_seen_input_page = 0;
-        g_seen_blocked = 0;
         return screen;
     }
     return SCREEN_SCANNING;
@@ -662,6 +838,10 @@ static void draw_panel(IDirect3DDevice9 *device) {
         }
         if (FAILED(IDirect3DDevice9_CreateTexture(device, PANEL_W, PANEL_H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
                                                   &g_texture, NULL))) {
+            if (!g_logged_texture_fail) {
+                log_line("controller actions texture failed");
+                g_logged_texture_fail = 1;
+            }
             return;
         }
         g_texture_device = device;
@@ -691,17 +871,18 @@ static void draw_panel(IDirect3DDevice9 *device) {
     }
     old_bitmap = (HBITMAP)SelectObject(memory, bitmap);
     memset(bits, 0, (size_t)PANEL_W * PANEL_H * 4);
-    font = CreateFontA(22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_DEFAULT_PRECIS,
+    font = CreateFontA(24, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
     old_font = (HFONT)SelectObject(memory, font);
     SetBkMode(memory, TRANSPARENT);
     if (!view.list_open) {
-        fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, ENTRY_W, ENTRY_H, view.focused ? 46 : 36,
-                  view.focused ? 72 : 58, view.focused ? 92 : 74, 245);
-        SetTextColor(memory, view.focused ? RGB(255, 236, 190) : RGB(236, 214, 164));
-        TextOutA(memory, 16, 9, "Controller Actions", 18);
-        SetTextColor(memory, RGB(196, 186, 160));
-        TextOutA(memory, 250, 11, "Right stick", 11);
+        fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, ENTRY_W, ENTRY_H, 28, 46, 78, 255);
+        fill_rect((unsigned char *)bits, PANEL_W * 4, 2, 2, ENTRY_W - 4, ENTRY_H - 4, view.focused ? 36 : 24,
+                  view.focused ? 78 : 58, view.focused ? 118 : 92, 255);
+        SetTextColor(memory, view.focused ? RGB(255, 244, 210) : RGB(244, 226, 176));
+        TextOutA(memory, 16, 10, "Controller Actions", 18);
+        SetTextColor(memory, RGB(214, 204, 176));
+        TextOutA(memory, 280, 12, "Right stick", 11);
     } else {
         fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, PANEL_H, 18, 16, 14, 230);
         fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, 78, 28, 24, 20, 245);
@@ -783,8 +964,8 @@ static void draw_panel(IDirect3DDevice9 *device) {
         if (!view.list_open) {
             float draw_w = (float)ENTRY_W;
             float draw_h = (float)ENTRY_H;
-            left = (float)viewport.Width * 0.38f;
-            top = (float)viewport.Height * 0.68f;
+            left = (float)viewport.Width * 0.34f;
+            top = (float)viewport.Height * 0.72f;
             if (left + draw_w > (float)viewport.Width - 16.0f) {
                 left = (float)viewport.Width - draw_w - 16.0f;
             }
@@ -822,23 +1003,50 @@ static void draw_panel(IDirect3DDevice9 *device) {
     }
 }
 
-static HRESULT WINAPI hook_end_scene(IDirect3DDevice9 *device) {
+static void draw_if_visible(IDirect3DDevice9 *device) {
     int visible;
     EnterCriticalSection(&g_lock);
     visible = g_view.visible;
     LeaveCriticalSection(&g_lock);
-    if (device && visible) {
+    if (!device || !visible || g_drew_frame) {
+        return;
+    }
+    {
         D3DDEVICE_CREATION_PARAMETERS created;
         if (SUCCEEDED(IDirect3DDevice9_GetCreationParameters(device, &created))) {
             g_game_window = created.hFocusWindow;
         }
-        draw_panel(device);
-        if (!g_logged_draw) {
-            log_line("controller actions entry drawn");
-            g_logged_draw = 1;
-        }
+    }
+    draw_panel(device);
+    g_drew_frame = 1;
+    if (!g_logged_draw) {
+        log_line("controller actions entry drawn");
+        g_logged_draw = 1;
+    }
+}
+
+static HRESULT WINAPI hook_end_scene(IDirect3DDevice9 *device) {
+    draw_if_visible(device);
+    if (!g_end_scene) {
+        return D3DERR_INVALIDCALL;
     }
     return g_end_scene(device);
+}
+
+static HRESULT WINAPI hook_present(IDirect3DDevice9 *device, const RECT *src, const RECT *dst, HWND window,
+                                   const RGNDATA *dirty) {
+    HRESULT result;
+    if (!g_drew_frame && device) {
+        IDirect3DDevice9_BeginScene(device);
+        draw_if_visible(device);
+        IDirect3DDevice9_EndScene(device);
+    }
+    if (!g_present) {
+        return D3DERR_INVALIDCALL;
+    }
+    result = g_present(device, src, dst, window, dirty);
+    g_drew_frame = 0;
+    return result;
 }
 
 static HRESULT WINAPI hook_reset(IDirect3DDevice9 *device, D3DPRESENT_PARAMETERS *params) {
@@ -866,13 +1074,41 @@ static int patch_vtable(void **vtable, int slot, void *replacement, void **origi
     return 1;
 }
 
+static void hook_game_device(IDirect3DDevice9 *device) {
+    void **vtable;
+    if (!device) {
+        return;
+    }
+    vtable = *(void ***)device;
+    patch_vtable(vtable, 42, (void *)hook_end_scene, (void **)&g_end_scene);
+    patch_vtable(vtable, 17, (void *)hook_present, (void **)&g_present);
+    patch_vtable(vtable, 16, (void *)hook_reset, (void **)&g_reset);
+    if (g_end_scene && g_reset && !g_draw_ready) {
+        g_draw_ready = 1;
+        log_line("controller actions menu ready");
+    }
+}
+
+static HRESULT WINAPI hook_d3d_create_device(IDirect3D9 *d3d, UINT adapter, D3DDEVTYPE type, HWND window, DWORD flags,
+                                             D3DPRESENT_PARAMETERS *params, IDirect3DDevice9 **device) {
+    HRESULT result;
+    if (!g_d3d_create_device) {
+        return D3DERR_INVALIDCALL;
+    }
+    result = g_d3d_create_device(d3d, adapter, type, window, flags, params, device);
+    if (SUCCEEDED(result) && device && *device) {
+        hook_game_device(*device);
+    }
+    return result;
+}
+
 static int install_d3d_hook(void) {
     WNDCLASSA wc;
     HWND window;
     IDirect3D9 *d3d;
     IDirect3DDevice9 *device = NULL;
     D3DPRESENT_PARAMETERS pp;
-    void **vtable;
+    void **d3d_vtable;
     HMODULE module;
 
     if (g_draw_ready) {
@@ -885,6 +1121,13 @@ static int install_d3d_hook(void) {
     if (!module) {
         return 0;
     }
+    d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    if (!d3d) {
+        return 0;
+    }
+    d3d_vtable = *(void ***)d3d;
+    patch_vtable(d3d_vtable, 16, (void *)hook_d3d_create_device, (void **)&g_d3d_create_device);
+
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = DefWindowProcA;
     wc.hInstance = GetModuleHandleA(NULL);
@@ -892,34 +1135,29 @@ static int install_d3d_hook(void) {
     RegisterClassA(&wc);
     window = CreateWindowA(wc.lpszClassName, "", WS_OVERLAPPED, 0, 0, 32, 32, NULL, NULL, wc.hInstance, NULL);
     if (!window) {
-        return 0;
-    }
-    d3d = Direct3DCreate9(D3D_SDK_VERSION);
-    if (!d3d) {
-        DestroyWindow(window);
+        IDirect3D9_Release(d3d);
         return 0;
     }
     memset(&pp, 0, sizeof(pp));
     pp.Windowed = TRUE;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow = window;
-    if (FAILED(IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
-                                       D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &device)) ||
+    if (!g_d3d_create_device ||
+        FAILED(g_d3d_create_device(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+                                   &pp, &device)) ||
         !device) {
+        if (!g_logged_d3d_fail) {
+            log_line("controller actions dummy device failed");
+            g_logged_d3d_fail = 1;
+        }
         IDirect3D9_Release(d3d);
         DestroyWindow(window);
         return 0;
     }
-    vtable = *(void ***)device;
-    patch_vtable(vtable, 42, (void *)hook_end_scene, (void **)&g_end_scene);
-    patch_vtable(vtable, 16, (void *)hook_reset, (void **)&g_reset);
+    hook_game_device(device);
     IDirect3DDevice9_Release(device);
     IDirect3D9_Release(d3d);
     DestroyWindow(window);
-    g_draw_ready = g_end_scene && g_reset;
-    if (g_draw_ready) {
-        log_line("controller actions menu ready");
-    }
     return g_draw_ready;
 }
 
@@ -1035,8 +1273,13 @@ static int patch_iat(const char *dll_name, const char *func_name, void *replacem
 static DWORD WINAPI menu_thread(LPVOID param) {
     (void)param;
     log_line("controller actions menu started");
-    while (!g_draw_ready) {
-        install_d3d_hook();
+    for (;;) {
+        const PadConfig *cfg = pad_runtime_config();
+        PadState pad;
+        int have_pad;
+        if (!g_draw_ready) {
+            install_d3d_hook();
+        }
         if (!g_dinput_create) {
             HMODULE dinput = GetModuleHandleA("dinput8.dll");
             if (dinput && !g_dinput_create) {
@@ -1045,12 +1288,6 @@ static DWORD WINAPI menu_thread(LPVOID param) {
             patch_iat("dinput8.dll", "DirectInput8Create", (void *)hook_dinput_create, (void **)&g_dinput_create);
             patch_iat("DINPUT8.dll", "DirectInput8Create", (void *)hook_dinput_create, (void **)&g_dinput_create);
         }
-        Sleep(200);
-    }
-    for (;;) {
-        const PadConfig *cfg = pad_runtime_config();
-        PadState pad;
-        int have_pad;
         {
             int found = scan_input_captions();
             if (found >= 0) {

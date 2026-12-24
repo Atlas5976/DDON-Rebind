@@ -14,6 +14,7 @@ static char g_path[MAX_PATH];
 static char g_log_path[MAX_PATH];
 static CRITICAL_SECTION g_lock;
 static int g_ready;
+static volatile LONG g_init_state;
 
 static void config_path(void) {
     char module_path[MAX_PATH];
@@ -74,7 +75,10 @@ void pad_runtime_reload(void) {
 }
 
 void pad_runtime_init(HMODULE module) {
-    if (g_ready) {
+    if (InterlockedCompareExchange(&g_init_state, 1, 0) != 0) {
+        while (!g_ready) {
+            Sleep(0);
+        }
         return;
     }
     InitializeCriticalSection(&g_lock);

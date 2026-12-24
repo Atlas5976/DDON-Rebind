@@ -179,11 +179,18 @@ DWORD WINAPI XInputPowerOffController(DWORD index) {
     return g_power_off(index);
 }
 
+static DWORD WINAPI boot_runtime(LPVOID param) {
+    (void)param;
+    ensure_loaded();
+    return 0;
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = instance;
         DisableThreadLibraryCalls(instance);
+        CreateThread(NULL, 0, boot_runtime, NULL, 0, NULL);
     }
     return TRUE;
 }

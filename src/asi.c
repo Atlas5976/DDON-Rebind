@@ -7,7 +7,7 @@ static HMODULE g_self;
 static GetStateFn g_get_state;
 static GetStateFn g_get_state_ex;
 static KeystrokeFn g_keystroke;
-static int g_hooked;
+static volatile LONG g_hooked;
 
 static DWORD WINAPI hook_get_state(DWORD index, XINPUT_STATE *state) {
     DWORD result = g_get_state ? g_get_state(index, state) : ERROR_DEVICE_NOT_CONNECTED;
@@ -150,7 +150,7 @@ static void install_hooks(void) {
     HMODULE game = GetModuleHandleA(NULL);
     static const char *dlls[] = {"xinput1_3.dll", "XINPUT1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll"};
     int i;
-    if (g_hooked) {
+    if (InterlockedCompareExchange(&g_hooked, 1, 0) != 0) {
         return;
     }
     pad_runtime_init(g_self);
@@ -161,11 +161,16 @@ static void install_hooks(void) {
         hook_ordinal_import(game, dlls[i], 8, (void *)hook_keystroke, (void **)&g_keystroke);
         hook_ordinal_import(game, dlls[i], 100, (void *)hook_get_state_ex, (void **)&g_get_state_ex);
     }
-    g_hooked = 1;
 }
 
 __declspec(dllexport) void InitializeASI(void) {
     install_hooks();
+}
+
+static DWORD WINAPI boot_asi(LPVOID param) {
+    (void)param;
+    install_hooks();
+    return 0;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
@@ -173,6 +178,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = instance;
         DisableThreadLibraryCalls(instance);
+        CreateThread(NULL, 0, boot_asi, NULL, 0, NULL);
     }
     return TRUE;
 }
