@@ -76,7 +76,7 @@ Bind actions on Linux with the native tool, from the game folder:
 ## Bind actions in the game
 
 1. Open Options, then System Config, then Input.
-2. Controller Actions appears below the Calibration button. It stays hidden inside Key Config, on the Calibration screen, and after Options closes. If it is missing, `ddo_padbind.log` should show `controller actions menu ready`, then `menu markers` with `calibration=1`, then `controller actions entry drawn`. Closing Options should add `controller actions entry hidden`.
+2. Controller Actions appears below the Calibration button when the Input category is open. It stays hidden inside Key Config, on the Calibration screen, and after the menu closes. If it is missing, `ddo_padbind.log` should show `controller actions menu ready`, then `menu markers` with the Input labels, then `controller actions entry drawn`. Closing the menu should add `controller actions entry hidden`.
 3. Click Controller Actions, or press the right stick and then Confirm.
 4. Select an action. The menu waits 5 seconds for the controller the game is using.
 5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies as soon as it is saved, and `ddo_padbind.log` records a line such as `Grab item is now LT`.
