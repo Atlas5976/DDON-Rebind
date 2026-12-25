@@ -10,9 +10,8 @@ The shipped layout binds **A** to both Jump and Confirm. Cancel moves to B so me
 
 - `xinput1_3.dll` — drop-in proxy the 32-bit client already loads
 - `DDOPadBind.asi` — same writer, for a folder that already has an ASI loader named `xinput1_3.dll`
-- `DDOPadBind.exe` — binding window for Windows
-- `ddo-padbind` — native Linux binder
-- `ddo-padbind-wine` — starts the Windows client under Wine or Proton with the addon loaded
+- `DDOPadBind.exe` — binding window for Windows, produced by `make windows`
+- `ddo-padbind` — native Linux binder, produced by `make linux`
 - `ddo_padbind.ini` — saved actions
 - `ddo_padbind.log` — written beside the game after launch, with the masks the addon found
 
@@ -22,7 +21,7 @@ The Revival launcher installs zip mods that patch `nativePC` archives. This addo
 
 1. Close the game and the launcher.
 2. If the game folder already contains `xinput1_3.dll` from another mod, leave that file in place and use the ASI install below.
-3. Otherwise copy `xinput1_3.dll`, `DDOPadBind.exe`, and `ddo_padbind.ini` from `dist/` into the folder that contains `DDO.exe`.
+3. Otherwise copy `xinput1_3.dll` and `ddo_padbind.ini` from `dist/` into the folder that contains `DDO.exe`. Build `DDOPadBind.exe` with `make windows` and copy that file into the same folder if you want the Windows binding window.
 4. Run `DDOPadBind.exe`, bind the actions, and save.
 5. Start the game from the Revival launcher.
 
@@ -34,7 +33,7 @@ DDO Menu and other ASI mods ship their own `xinput1_3.dll` loader and load plugi
 
 1. Leave that loader in place.
 2. Copy `DDOPadBind.asi` into the game's `plugins` folder.
-3. Copy `DDOPadBind.exe` and `ddo_padbind.ini` next to `DDO.exe`.
+3. Copy `ddo_padbind.ini` next to `DDO.exe`. Copy `DDOPadBind.exe` there as well if you built the Windows binding window.
 4. Bind and save, then start the game.
 
 Use either the proxy DLL or the ASI plugin.
@@ -49,20 +48,13 @@ Wine and Proton often keep their own `xinput1_3.dll` and skip a DLL sitting in t
 WINEDLLOVERRIDES="xinput1_3=n,b" wine DDO.exe
 ```
 
-`ddo-padbind-wine` sets that override, copies the addon into the game folder if needed, and launches the client:
-
-```bash
-./ddo-padbind-wine /path/to/game-folder
-./ddo-padbind-wine /path/to/game-folder DDO_Launcher.exe
-```
-
 For Steam or Proton, put this in the launch options:
 
 ```bash
 WINEDLLOVERRIDES="xinput1_3=n,b" %command%
 ```
 
-Bind actions on Linux with the native tool, from the game folder:
+Build the native binder with `make linux`, then bind actions on Linux from the game folder:
 
 ```bash
 ./ddo-padbind list
@@ -110,6 +102,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, and the mini-map slots in a fabricated action table. `make windows` writes the Windows install files to `dist/`. `make linux` builds the native binder and the Wine launch helper.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, and the mini-map slots in a fabricated action table. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

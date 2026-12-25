@@ -23,16 +23,11 @@ $(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h s
 
 windows: $(DIST)/xinput1_3.dll $(DIST)/DDOPadBind.asi $(DIST)/DDOPadBind.exe $(DIST)/ddo_padbind.ini
 
-linux: $(DIST)/ddo-padbind $(DIST)/ddo-padbind-wine $(DIST)/ddo_padbind.ini
+linux: $(DIST)/ddo-padbind $(DIST)/ddo_padbind.ini
 
 $(DIST)/ddo-padbind: src/configurator_linux.c src/padbind.c src/config.c src/padbind.h src/config.h
 	mkdir -p $(DIST)
 	$(CC) $(CFLAGS) -o $@ src/configurator_linux.c src/padbind.c src/config.c
-
-$(DIST)/ddo-padbind-wine: tools/ddo-padbind-wine.sh
-	mkdir -p $(DIST)
-	cp $< $@
-	chmod +x $@
 
 $(DIST)/xinput1_3.dll: src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def src/ingamemenu.h src/capture.h
 	mkdir -p $(DIST)
