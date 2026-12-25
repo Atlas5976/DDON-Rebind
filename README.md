@@ -105,3 +105,7 @@ make
 `make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, and the mini-map slots in a fabricated action table. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.
+
+## Mixed input experiment
+
+This branch tries to let the keyboard and the controller drive the same action queries. The options menu still stores either keyboard input or controller input. After the grab hook is installed, `ddo_padbind.log` records `mixed input enabled` when the key query's input-mode field is found. Each action query then reads both devices. Shortcut palette selection still follows the options setting, so the controller palette and the keyboard palette stay separate. If the log records `mixed input mode field not found`, action queries keep the game's exclusive input mode.

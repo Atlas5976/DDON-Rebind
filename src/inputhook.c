@@ -2,6 +2,7 @@
 
 #include "gamehook.h"
 #include "inputsplit.h"
+#include "mixedmode.h"
 #include "runtime.h"
 
 #include <windows.h>
@@ -22,6 +23,9 @@ static int g_pending_touch;
 static int g_pending_type;
 static int g_pending_mode;
 static int g_pending_pad;
+static MixedModeRef g_mode_ref;
+static int g_mixed_ready;
+static int g_mixed_logged;
 
 static int insn_len(const unsigned char *code, int avail) {
     int i = 0;
@@ -408,6 +412,60 @@ static int grab_query(int type) {
     return pad_bind_query(&cfg.bind[ACT_GRAB], type, &now, &before, threshold);
 }
 
+static int writable_field(const void *field) {
+    MEMORY_BASIC_INFORMATION info;
+    DWORD protect;
+    if (!field || !VirtualQuery(field, &info, sizeof(info)) || info.State != MEM_COMMIT) {
+        return 0;
+    }
+    protect = info.Protect & 0xFFu;
+    return protect == PAGE_READWRITE || protect == PAGE_WRITECOPY || protect == PAGE_EXECUTE_READWRITE ||
+           protect == PAGE_EXECUTE_WRITECOPY;
+}
+
+static int32_t *mixed_mode_field(void *self) {
+    void *base;
+    int32_t *field = NULL;
+    if (!g_mixed_ready || !self) {
+        return NULL;
+    }
+    if (g_mode_ref.kind == MIXED_MODE_ABSOLUTE) {
+        field = (int32_t *)(uintptr_t)g_mode_ref.address;
+    } else if (g_mode_ref.kind == MIXED_MODE_THIS) {
+        field = (int32_t *)((unsigned char *)self + g_mode_ref.disp);
+    } else if (g_mode_ref.kind == MIXED_MODE_POINTER) {
+        if (!writable_field((void *)(uintptr_t)g_mode_ref.address)) {
+            return NULL;
+        }
+        base = *(void **)(uintptr_t)g_mode_ref.address;
+        if (!base) {
+            return NULL;
+        }
+        field = (int32_t *)((unsigned char *)base + g_mode_ref.disp);
+    }
+    if (!writable_field(field)) {
+        return NULL;
+    }
+    return field;
+}
+
+static uint32_t query_key(void *self, int kb, int type, int mode, int pad_id) {
+    int32_t *field = mixed_mode_field(self);
+    int32_t saved;
+    uint32_t pad_result;
+    uint32_t key_result;
+    if (!field || (*field != 0 && *field != 1)) {
+        return g_original(self, kb, type, mode, pad_id);
+    }
+    saved = *field;
+    *field = 0;
+    pad_result = g_original(self, kb, type, mode, pad_id);
+    *field = 1;
+    key_result = g_original(self, kb, type, mode, pad_id);
+    *field = saved;
+    return pad_result | key_result;
+}
+
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
     uint32_t result;
     int paired = g_pending_touch && g_pending_type == type && g_pending_mode == mode && g_pending_pad == pad_id;
@@ -418,7 +476,7 @@ static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int
             return (uint32_t)grab;
         }
     }
-    result = g_original(self, kb, type, mode, pad_id);
+    result = query_key(self, kb, type, mode, pad_id);
     if (kb == 0x02 && !paired) {
         g_pending_touch = 1;
         g_pending_type = type;
@@ -487,6 +545,14 @@ void inputhook_poll(void) {
         }
         return;
     }
+    {
+        unsigned char body[768];
+        SIZE_T got = 0;
+        if (ReadProcessMemory(GetCurrentProcess(), (LPCVOID)target, body, sizeof(body), &got) && got == sizeof(body) &&
+            mixed_find_mode(body, (int)got, &g_mode_ref)) {
+            g_mixed_ready = 1;
+        }
+    }
     if (!install_hook(target)) {
         pad_runtime_log("grab split hook could not be installed");
         g_scan_attempts = 3;
@@ -494,6 +560,10 @@ void inputhook_poll(void) {
     }
     snprintf(line, sizeof(line), "grab split hook installed at=%08lX", (unsigned long)target);
     pad_runtime_log(line);
+    if (!g_mixed_logged) {
+        pad_runtime_log(g_mixed_ready ? "mixed input enabled" : "mixed input mode field not found");
+        g_mixed_logged = 1;
+    }
 }
 
 int inputhook_ready(void) {

@@ -2,6 +2,7 @@
 #include "../src/config.h"
 #include "../src/inputsplit.h"
 #include "../src/keytable.h"
+#include "../src/mixedmode.h"
 #include "../src/padbind.h"
 
 #include <stdio.h>
@@ -301,6 +302,28 @@ int main(void) {
         }
 
         free(fake.bytes);
+    }
+
+    {
+        /* mov eax, [00401000]; or eax, 2; cmp eax, 2; mov eax, [00401000]; dec eax; cmp eax, 1 */
+        static const unsigned char absolute[] = {
+            0xA1, 0x00, 0x10, 0x40, 0x00, 0x83, 0xC8, 0x02, 0x83, 0xF8, 0x02,
+            0xA1, 0x00, 0x10, 0x40, 0x00, 0x48, 0x83, 0xF8, 0x01
+        };
+        /* mov eax, [ecx+1Ch]; or eax, 2; cmp eax, 2; mov eax, [ecx+1Ch]; sub eax, 1; cmp eax, 1 */
+        static const unsigned char relative[] = {
+            0x8B, 0x41, 0x1C, 0x83, 0xC8, 0x02, 0x83, 0xF8, 0x02,
+            0x8B, 0x41, 0x1C, 0x83, 0xE8, 0x01, 0x83, 0xF8, 0x01
+        };
+        static const unsigned char unrelated[] = {0x55, 0x8B, 0xEC, 0x83, 0xC8, 0x02, 0x5D, 0xC3};
+        MixedModeRef ref;
+        expect(mixed_find_mode(absolute, (int)sizeof(absolute), &ref) && ref.kind == MIXED_MODE_ABSOLUTE &&
+                   ref.address == 0x00401000u,
+               "mixed input finds an absolute input-mode field");
+        expect(mixed_find_mode(relative, (int)sizeof(relative), &ref) && ref.kind == MIXED_MODE_THIS && ref.disp == 0x1C,
+               "mixed input finds an input-mode field on the input manager");
+        expect(!mixed_find_mode(unrelated, (int)sizeof(unrelated), &ref),
+               "mixed input ignores a function that never reads the input mode");
     }
 
     if (g_fails) {
