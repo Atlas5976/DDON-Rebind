@@ -410,6 +410,7 @@ int main(void) {
             put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE, 0x10000);
             put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2, 0x10000);
             put_u32(bytes, 0x14000, 0x10000);
+            bytes[0x14000 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_CONTEXT_ID;
             put_u32(bytes, 0x14040, 0x10000);
             bytes[0x14040 + JOB_CONTEXT_ID_OFF] = 2;
             put_u32(bytes, 0x14040 + JOB_CONTEXT_OWNER_OFF, 0x18000);
@@ -446,6 +447,14 @@ int main(void) {
             bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 5;
             expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 5,
                    "job scan notices a vocation change after login");
+            put_u32(bytes, 0x18000, 0x10000);
+            put_u32(bytes, 0x17000, 0x10000);
+            put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x17000);
+            put_u32(bytes, 0x17000 + 64, 0x14200);
+            fake.size = 0x14000 + 14992;
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 5,
+                   "job scan reads the vocation when the player context ends before 15008 bytes");
+            fake.size = 0x1C000;
             free(bytes);
         }
     }

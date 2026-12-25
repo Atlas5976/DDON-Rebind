@@ -156,10 +156,37 @@ int jobscan_manager_player(const JobScanMem *mem, uintptr_t manager, uintptr_t *
     if (!read_u32(mem, context, &vtable) || !mem->in_image(mem->ctx, vtable)) {
         return 0;
     }
+    {
+        unsigned char id = 0;
+        if (!mem->read(mem->ctx, context + JOB_CONTEXT_ID_OFF, &id, 1) || id != JOB_PLAYER_CONTEXT_ID) {
+            return 0;
+        }
+    }
     if (player) {
         *player = context;
     }
     return 1;
+}
+
+static size_t read_context_prefix(const JobScanMem *mem, uintptr_t player, unsigned char *block, size_t cap) {
+    size_t got = 0;
+    while (got < cap) {
+        size_t chunk = cap - got;
+        size_t small;
+        if (chunk > 1024u) {
+            chunk = 1024u;
+        }
+        if (mem->read(mem->ctx, player + got, block + got, chunk)) {
+            got += chunk;
+            continue;
+        }
+        small = 0;
+        while (small + 4u <= chunk && mem->read(mem->ctx, player + got + small, block + got + small, 4)) {
+            small += 4u;
+        }
+        return got + small;
+    }
+    return got;
 }
 
 static int player_info_owner(const JobScanMem *mem, uintptr_t info, uintptr_t *owner) {
@@ -182,14 +209,16 @@ static int player_info_owner(const JobScanMem *mem, uintptr_t info, uintptr_t *o
 int jobscan_find_player_info(const JobScanMem *mem, uintptr_t player, uintptr_t *info, uintptr_t *owner, int *job) {
     unsigned char block[JOB_PLAYER_CONTEXT_BYTES];
     uint32_t offset;
+    size_t got;
     int found = 0;
     if (!mem || !mem->read || !player) {
         return 0;
     }
-    if (!mem->read(mem->ctx, player, block, sizeof(block))) {
+    got = read_context_prefix(mem, player, block, sizeof(block));
+    if (got < JOB_PLAYER_INFO_BYTES) {
         return 0;
     }
-    for (offset = 0; offset + JOB_CONTEXT_JOB_OFF + 1u <= JOB_PLAYER_CONTEXT_BYTES; offset += 4u) {
+    for (offset = 0; offset + JOB_CONTEXT_JOB_OFF + 1u <= got; offset += 4u) {
         unsigned char job_id = block[offset + JOB_CONTEXT_JOB_OFF];
         uintptr_t found_owner = 0;
         int linked;

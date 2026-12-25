@@ -86,6 +86,7 @@ static int g_job;
 static volatile LONG g_pub_job;
 static int g_logged_job;
 static int g_logged_job_wait;
+static int g_logged_job_miss;
 static DWORD g_job_retry_tick;
 
 static int readable_protect(DWORD protect) {
@@ -938,7 +939,7 @@ static void scan_current_job(void) {
     if (!g_job_scan_addr) {
         g_job_scan_addr = 0x10000;
     }
-    while (g_job_scan_addr < limit && GetTickCount() - started < 4) {
+    while (g_job_scan_addr < limit && GetTickCount() - started < SCAN_BUDGET_MS) {
         MEMORY_BASIC_INFORMATION info;
         uintptr_t end;
         uintptr_t cursor;
@@ -957,7 +958,8 @@ static void scan_current_job(void) {
         if (cursor & 3u) {
             cursor = (cursor + 3u) & ~(uintptr_t)3u;
         }
-        while (cursor + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u + 4u <= end && GetTickCount() - started < 4) {
+        while (cursor + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u + 4u <= end &&
+               GetTickCount() - started < SCAN_BUDGET_MS) {
             unsigned char block[65536];
             uintptr_t remain = end - cursor;
             size_t want = remain < sizeof(block) ? (size_t)remain : sizeof(block);
@@ -992,6 +994,10 @@ static void scan_current_job(void) {
     if (g_job_scan_addr >= limit) {
         g_job_scan_addr = 0x10000;
         g_job_retry_tick = GetTickCount();
+        if (!g_logged_job_miss) {
+            log_line("vocation scan found no login player");
+            g_logged_job_miss = 1;
+        }
     }
 }
 
@@ -1019,13 +1025,6 @@ void gamehook_tick(void) {
             g_logged_pads = 1;
         }
         apply_all(&cfg);
-        scan_current_job();
-        if (g_job && !g_logged_job) {
-            char job_line[96];
-            snprintf(job_line, sizeof(job_line), "found vocation id %d", g_job);
-            log_line(job_line);
-            g_logged_job = 1;
-        }
         publish_snapshot();
         if (!g_logged_interact && g_table_count > 0) {
             uint32_t object = 0;
@@ -1060,6 +1059,13 @@ void gamehook_tick(void) {
     }
     LeaveCriticalSection(&g_lock);
     if (g_masks_ready) {
+        scan_current_job();
+        if (g_job && !g_logged_job) {
+            char job_line[96];
+            snprintf(job_line, sizeof(job_line), "found vocation id %d", g_job);
+            log_line(job_line);
+            g_logged_job = 1;
+        }
         inputhook_poll();
     }
 }
