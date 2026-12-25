@@ -8,10 +8,49 @@ static int read_u32(const JobScanMem *mem, uintptr_t addr, uint32_t *value) {
 
 static int object_vtable_ok(const JobScanMem *mem, uintptr_t object) {
     uint32_t vtable = 0;
-    if ((object & 3u) || !read_u32(mem, object, &vtable) || !vtable) {
+    if ((object & 3u) || object < 0x10000u || !mem || !mem->in_image) {
         return 0;
     }
-    return mem->in_image && mem->in_image(mem->ctx, vtable);
+    if (mem->in_image(mem->ctx, object)) {
+        return 0;
+    }
+    if (!read_u32(mem, object, &vtable) || !vtable) {
+        return 0;
+    }
+    return mem->in_image(mem->ctx, vtable);
+}
+
+static int player_info_id_ok(const JobScanMem *mem, uintptr_t info) {
+    unsigned char id = 0;
+    return mem->read(mem->ctx, info + JOB_CONTEXT_ID_OFF, &id, 1) && id == JOB_PLAYER_INFO_ID;
+}
+
+static int info_points_to_player(const JobScanMem *mem, uintptr_t info, uintptr_t player) {
+    unsigned char block[256];
+    uint32_t offset = 0;
+    if (!player) {
+        return 0;
+    }
+    while (offset + 4u <= JOB_PLAYER_INFO_BYTES) {
+        uint32_t chunk = JOB_PLAYER_INFO_BYTES - offset;
+        uint32_t pos;
+        if (chunk > sizeof(block)) {
+            chunk = (uint32_t)sizeof(block);
+        }
+        chunk &= ~3u;
+        if (!mem->read(mem->ctx, info + offset, block, chunk)) {
+            return 0;
+        }
+        for (pos = 0; pos + 4u <= chunk; pos += 4u) {
+            uint32_t value = 0;
+            memcpy(&value, block + pos, sizeof(value));
+            if (value == (uint32_t)player) {
+                return 1;
+            }
+        }
+        offset += chunk;
+    }
+    return 0;
 }
 
 static int scan_owner_bytes(const unsigned char *bytes, size_t size, uint32_t context) {
@@ -66,7 +105,7 @@ int jobscan_match(const JobScanMem *mem, uintptr_t context, int *job, uintptr_t 
     if (!mem || !mem->read || (context & 3u) || context < 0x10000u) {
         return 0;
     }
-    if (!object_vtable_ok(mem, context)) {
+    if (!object_vtable_ok(mem, context) || !player_info_id_ok(mem, context)) {
         return 0;
     }
     if (!read_u32(mem, context + JOB_CONTEXT_OWNER_OFF, &owner_ptr) || owner_ptr < 0x10000u || (owner_ptr & 3u)) {
@@ -103,6 +142,14 @@ int jobscan_manager_player(const JobScanMem *mem, uintptr_t manager, uintptr_t *
     if (!read_u32(mem, manager + JOB_MANAGER_LIST_OFF, &list_vtable) || !mem->in_image(mem->ctx, list_vtable)) {
         return 0;
     }
+    if (!read_u32(mem, manager + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE, &list_vtable) ||
+        !mem->in_image(mem->ctx, list_vtable)) {
+        return 0;
+    }
+    if (!read_u32(mem, manager + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u, &list_vtable) ||
+        !mem->in_image(mem->ctx, list_vtable)) {
+        return 0;
+    }
     if (!read_u32(mem, manager + JOB_MANAGER_PLAYER_OFF, &context) || context < 0x10000u || (context & 3u)) {
         return 0;
     }
@@ -117,7 +164,7 @@ int jobscan_manager_player(const JobScanMem *mem, uintptr_t manager, uintptr_t *
 
 static int player_info_owner(const JobScanMem *mem, uintptr_t info, uintptr_t *owner) {
     uint32_t owner_ptr = 0;
-    if (!object_vtable_ok(mem, info)) {
+    if (!object_vtable_ok(mem, info) || !player_info_id_ok(mem, info)) {
         return 0;
     }
     if (!read_u32(mem, info + JOB_CONTEXT_OWNER_OFF, &owner_ptr) || owner_ptr < 0x10000u || (owner_ptr & 3u)) {
@@ -135,19 +182,28 @@ static int player_info_owner(const JobScanMem *mem, uintptr_t info, uintptr_t *o
 int jobscan_find_player_info(const JobScanMem *mem, uintptr_t player, uintptr_t *info, uintptr_t *owner, int *job) {
     unsigned char block[JOB_PLAYER_CONTEXT_BYTES];
     uint32_t offset;
+    int found = 0;
     if (!mem || !mem->read || !player) {
         return 0;
     }
     if (!mem->read(mem->ctx, player, block, sizeof(block))) {
         return 0;
     }
-    for (offset = 0; offset + 24u <= JOB_PLAYER_CONTEXT_BYTES; offset += 4u) {
+    for (offset = 0; offset + JOB_CONTEXT_JOB_OFF + 1u <= JOB_PLAYER_CONTEXT_BYTES; offset += 4u) {
         unsigned char job_id = block[offset + JOB_CONTEXT_JOB_OFF];
         uintptr_t found_owner = 0;
+        int linked;
+        if (block[offset + JOB_CONTEXT_ID_OFF] != JOB_PLAYER_INFO_ID) {
+            continue;
+        }
         if (job_id != 0xFF && (job_id < 1 || job_id > 11)) {
             continue;
         }
         if (!player_info_owner(mem, player + offset, &found_owner)) {
+            continue;
+        }
+        linked = info_points_to_player(mem, player + offset, player);
+        if (!linked && found) {
             continue;
         }
         if (info) {
@@ -159,15 +215,21 @@ int jobscan_find_player_info(const JobScanMem *mem, uintptr_t player, uintptr_t 
         if (job) {
             *job = (job_id >= 1 && job_id <= 11) ? job_id : 0;
         }
-        return 1;
+        found = 1;
+        if (linked) {
+            return 1;
+        }
     }
-    return 0;
+    return found;
 }
 
 int jobscan_logged_in_job(const JobScanMem *mem, uintptr_t info, uintptr_t owner, int *job) {
     unsigned char job_id = 0;
     uint32_t owner_ptr = 0;
     if (!mem || !mem->read || !info || !owner) {
+        return 0;
+    }
+    if (!player_info_id_ok(mem, info)) {
         return 0;
     }
     if (!read_u32(mem, info + JOB_CONTEXT_OWNER_OFF, &owner_ptr) || owner_ptr != (uint32_t)owner) {
@@ -189,6 +251,9 @@ int jobscan_read_job(const JobScanMem *mem, uintptr_t context, uintptr_t owner, 
     unsigned char job_id = 0;
     uint32_t owner_ptr = 0;
     if (!mem || !mem->read || !context || !owner) {
+        return 0;
+    }
+    if (!player_info_id_ok(mem, context)) {
         return 0;
     }
     if (!read_u32(mem, context + JOB_CONTEXT_OWNER_OFF, &owner_ptr) || owner_ptr != (uint32_t)owner) {

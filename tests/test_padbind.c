@@ -399,6 +399,7 @@ int main(void) {
             put_u32(bytes, 0x10000, 0x10100);
             put_u32(bytes, 0x10100, 0x10200);
             put_u32(bytes, 0x11000, 0x10000);
+            bytes[0x11000 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
             put_u32(bytes, 0x11000 + JOB_CONTEXT_OWNER_OFF, 0x18000);
             bytes[0x11000 + JOB_CONTEXT_JOB_OFF] = 5;
             put_u32(bytes, 0x18000, 0x10000);
@@ -406,10 +407,18 @@ int main(void) {
             put_u32(bytes, 0x12000, 0x10000);
             put_u32(bytes, 0x12000 + JOB_MANAGER_PLAYER_OFF, 0x14000);
             put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF, 0x10000);
+            put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE, 0x10000);
+            put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2, 0x10000);
             put_u32(bytes, 0x14000, 0x10000);
+            put_u32(bytes, 0x14040, 0x10000);
+            bytes[0x14040 + JOB_CONTEXT_ID_OFF] = 2;
+            put_u32(bytes, 0x14040 + JOB_CONTEXT_OWNER_OFF, 0x18000);
+            bytes[0x14040 + JOB_CONTEXT_JOB_OFF] = 4;
             put_u32(bytes, 0x14200, 0x10000);
+            bytes[0x14200 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
             put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x18000);
             bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 0xFF;
+            put_u32(bytes, 0x14200 + 32, 0x14000);
             put_u32(bytes, 0x18000 + 64, 0x11000);
             mem.read = fake_read;
             mem.in_image = fake_in_image;
@@ -424,13 +433,19 @@ int main(void) {
             expect(jobscan_owner_points_back(&mem, 0x18000, 0x11000),
                    "job scan finds the owner pointer at the end of the player object");
             put_u32(bytes, 0x18000 + 64, 0x14200);
+            put_u32(bytes, 0x18000 + 68, 0x14040);
             expect(jobscan_manager_player(&mem, 0x12000, &player) && player == 0x14000,
                    "job scan finds the local player from the context manager");
             expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 0,
                    "job scan waits while the login vocation is unset");
             bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 10;
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 10,
+                   "job scan ignores a decoy object whose job byte is Priest");
             expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 10,
                    "job scan publishes the vocation after login");
+            bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 5;
+            expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 5,
+                   "job scan notices a vocation change after login");
             free(bytes);
         }
     }
