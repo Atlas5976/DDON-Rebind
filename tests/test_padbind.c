@@ -95,6 +95,20 @@ int main(void) {
     expect(pad_tab_action_count(0) + pad_tab_action_count(1) + pad_tab_action_count(2) + pad_tab_action_count(3) ==
                PAD_ACT_COUNT,
            "every action belongs to one tab");
+    {
+        int action;
+        int hints_ok = 1;
+        for (action = 0; action < PAD_ACT_COUNT; action++) {
+            const char *hint = pad_action_hint(action);
+            const char *dot = hint ? strchr(hint, '.') : NULL;
+            if (!hint || !hint[0] || !dot || dot[1] != 0 || strchr(dot + 1, '.')) {
+                hints_ok = 0;
+            }
+        }
+        expect(hints_ok, "every action has one tooltip sentence");
+        expect(pad_action_hint(ACT_GRAB)[0] != 0 && strstr(pad_action_hint(ACT_MULTI), "shortcut palette") != NULL,
+               "grab and multi shortcut tooltips describe those actions");
+    }
     expect(pad_chord_parse("Keep", &chord) && pad_chord_is_keep(chord), "older Keep entries still load");
     pad_chord_format(chord, text, (int)sizeof(text));
     expect(strcmp(text, "Default") == 0, "Keep is shown as Default");

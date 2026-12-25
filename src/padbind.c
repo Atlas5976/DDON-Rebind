@@ -191,6 +191,70 @@ const char *pad_action_label(int action) {
     return k_actions[action].label;
 }
 
+const char *pad_action_hint(int action) {
+    static const char *const hints[PAD_ACT_COUNT] = {
+        "Makes your character jump.",
+        "Uses the prompt on a nearby object, or helps an ally who cannot act.",
+        "Grabs a foe, clings to a large enemy, or pins a target you can hold.",
+        "Draws your weapon, or puts it away while you are standing still.",
+        "Starts a dash while you are moving.",
+        "Starts running and keeps running without holding the stick forward.",
+        "Uses your job's first normal skill.",
+        "Uses your job's second normal skill.",
+        "Uses your job's third normal skill, on jobs that have one.",
+        "Uses your job's fourth normal skill, on jobs that have one.",
+        "Uses the custom skill in slot 1.",
+        "Uses the custom skill in slot 2.",
+        "Uses the custom skill in slot 3.",
+        "Uses the custom skill in slot 4.",
+        "Supplies the extra press some custom skills ask for after they start.",
+        "Switches between the main and sub custom-skill palettes.",
+        "Shakes the enemy while you are clinging to it.",
+        "Raises your guard, or enters the weapon stance for your current job.",
+        "Draws enemy attention onto you.",
+        "Launches a nearby ally toward a higher spot or a large enemy.",
+        "Uses the first job action for your current vocation.",
+        "Uses the second job action for your current vocation.",
+        "Uses the third job action for your current vocation.",
+        "Rolls your character forward.",
+        "Throws the rope toward the spot you are aiming at.",
+        "Switches the elixir you have ready.",
+        "Turns lock-on targeting on or off.",
+        "Aims the bow.",
+        "Fires the shot while you are aiming.",
+        "Switches the bow to its other aiming stance.",
+        "Reloads arrows, and a timed press during the reload can speed it up.",
+        "Cycles through the arrow types you have equipped.",
+        "Enters keen sight while you are aiming.",
+        "Moves the camera back behind your character.",
+        "Opens chat, or closes chat when it is already open.",
+        "Shows or hides the mini-map.",
+        "Changes the mini-map to its other scale.",
+        "Locks or unlocks the mini-map orientation.",
+        "Places a marker on the map, or clears the marker already there.",
+        "Moves the map cursor faster while this button is held.",
+        "Hold this to open the shortcut palette, then choose a registered item or menu.",
+        "Hold this to open the simple communication palette.",
+        "Opens the game menu, or closes it when the menu is already open.",
+        "Confirms the current menu choice.",
+        "Cancels the current menu choice, or goes back one screen.",
+        "Opens the submenu on menu screens.",
+        "Switches item and equipment details on or off.",
+        "Moves to the previous menu tab.",
+        "Moves to the next menu tab.",
+        "Uses the menu action assigned to the left trigger.",
+        "Uses the menu action assigned to the right trigger.",
+        "Moves the selected item upward.",
+        "Moves the selected item downward.",
+        "Moves the selected item to the left.",
+        "Moves the selected item to the right."
+    };
+    if (action < 0 || action >= PAD_ACT_COUNT) {
+        return "";
+    }
+    return hints[action];
+}
+
 int pad_action_from_key(const char *key) {
     int i;
     for (i = 0; i < PAD_ACT_COUNT; i++) {

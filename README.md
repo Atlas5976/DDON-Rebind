@@ -70,7 +70,7 @@ Build the native binder with `make linux`, then bind actions on Linux from the g
 1. Press Back and the right stick together, or press Insert.
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
 3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, and Menus.
-4. Select an action. Confirm starts a 5 second listen for the controller the game is using.
+4. Select an action, or move the mouse over a row. A one-sentence tooltip explains that action, and it disappears when you leave the row. Confirm starts a 5 second listen for the controller the game is using.
 5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Interact is now LT`.
 6. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
 7. Cancel closes the menu.

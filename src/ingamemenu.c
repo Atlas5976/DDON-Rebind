@@ -17,6 +17,10 @@
 #define MENU_ROWS 11
 #define PANEL_W 760
 #define PANEL_H 560
+#define TOOLTIP_W 360
+#define TOOLTIP_H 92
+#define ROW_TOP 116
+#define ROW_STEP 32
 #define MENU_HELP "LB/RB switch tabs. Confirm binds. X sets None. Y sets Default. Cancel closes."
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
@@ -69,6 +73,7 @@ static PresentFn g_present;
 static ResetFn g_reset;
 static D3DCreateDeviceFn g_d3d_create_device;
 static IDirect3DTexture9 *g_texture;
+static IDirect3DTexture9 *g_tooltip_texture;
 static IDirect3DDevice9 *g_texture_device;
 static int g_draw_ready;
 static int g_drew_frame;
@@ -423,6 +428,178 @@ static void fill_rect(unsigned char *pixels, int stride, int x, int y, int w, in
     }
 }
 
+static int hovered_action(const MenuView *view, float panel_left, float panel_top) {
+    POINT cursor;
+    int row;
+    int mouse_x;
+    int mouse_y;
+    if (!view) {
+        return -1;
+    }
+    if (g_game_window && GetCursorPos(&cursor) && ScreenToClient(g_game_window, &cursor)) {
+        mouse_x = cursor.x - (int)panel_left;
+        mouse_y = cursor.y - (int)panel_top;
+        if (mouse_x >= 0 && mouse_x < PANEL_W && mouse_y >= 0 && mouse_y < PANEL_H) {
+            for (row = 0; row < MENU_ROWS; row++) {
+                int action = pad_tab_action(view->tab, view->scroll + row);
+                int top = ROW_TOP + row * ROW_STEP;
+                if (action < 0) {
+                    break;
+                }
+                if (mouse_x >= 12 && mouse_x < PANEL_W - 12 && mouse_y >= top && mouse_y < top + 28) {
+                    return action;
+                }
+            }
+            return -1;
+        }
+    }
+    return view->selected;
+}
+
+static void release_menu_textures(void) {
+    if (g_texture) {
+        IDirect3DTexture9_Release(g_texture);
+        g_texture = NULL;
+    }
+    if (g_tooltip_texture) {
+        IDirect3DTexture9_Release(g_tooltip_texture);
+        g_tooltip_texture = NULL;
+    }
+    g_texture_device = NULL;
+}
+
+static void draw_quad(IDirect3DDevice9 *device, IDirect3DTexture9 *texture, float left, float top, float width,
+                      float height) {
+    struct Vertex {
+        float x, y, z, rhw;
+        DWORD color;
+        float u, v;
+    } quad[4];
+    quad[0] = (struct Vertex){left, top, 0, 1, 0xFFFFFFFF, 0, 0};
+    quad[1] = (struct Vertex){left + width, top, 0, 1, 0xFFFFFFFF, 1, 0};
+    quad[2] = (struct Vertex){left, top + height, 0, 1, 0xFFFFFFFF, 0, 1};
+    quad[3] = (struct Vertex){left + width, top + height, 0, 1, 0xFFFFFFFF, 1, 1};
+    IDirect3DDevice9_SetTexture(device, 0, (IDirect3DBaseTexture9 *)texture);
+    IDirect3DDevice9_DrawPrimitiveUP(device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
+}
+
+static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left, float panel_top, int row,
+                         const D3DVIEWPORT9 *viewport) {
+    HDC screen;
+    HDC memory;
+    HBITMAP bitmap;
+    HBITMAP old_bitmap;
+    HFONT font;
+    HFONT old_font;
+    BITMAPINFO info;
+    void *bits = NULL;
+    D3DLOCKED_RECT locked;
+    RECT rect;
+    float tip_left;
+    float tip_top;
+    const char *hint;
+    if (action < 0 || !viewport) {
+        return;
+    }
+    hint = pad_action_hint(action);
+    if (!hint[0]) {
+        return;
+    }
+    if (!g_tooltip_texture || g_texture_device != device) {
+        if (g_tooltip_texture) {
+            IDirect3DTexture9_Release(g_tooltip_texture);
+            g_tooltip_texture = NULL;
+        }
+        if (FAILED(IDirect3DDevice9_CreateTexture(device, TOOLTIP_W, TOOLTIP_H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                                                  &g_tooltip_texture, NULL))) {
+            return;
+        }
+    }
+
+    memset(&info, 0, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = TOOLTIP_W;
+    info.bmiHeader.biHeight = -TOOLTIP_H;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    screen = GetDC(NULL);
+    memory = CreateCompatibleDC(screen);
+    bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!screen || !memory || !bitmap || !bits) {
+        if (bitmap) {
+            DeleteObject(bitmap);
+        }
+        if (memory) {
+            DeleteDC(memory);
+        }
+        if (screen) {
+            ReleaseDC(NULL, screen);
+        }
+        return;
+    }
+    old_bitmap = (HBITMAP)SelectObject(memory, bitmap);
+    memset(bits, 0, (size_t)TOOLTIP_W * TOOLTIP_H * 4);
+    font = CreateFontA(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    old_font = (HFONT)SelectObject(memory, font);
+    SetBkMode(memory, TRANSPARENT);
+    fill_rect((unsigned char *)bits, TOOLTIP_W * 4, 0, 0, TOOLTIP_W, TOOLTIP_H, 36, 30, 22, 245);
+    fill_rect((unsigned char *)bits, TOOLTIP_W * 4, 0, 0, 4, TOOLTIP_H, 62, 52, 32, 255);
+    SetTextColor(memory, RGB(236, 214, 164));
+    rect.left = 14;
+    rect.top = 8;
+    rect.right = TOOLTIP_W - 12;
+    rect.bottom = 30;
+    DrawTextA(memory, pad_action_label(action), -1, &rect, DT_LEFT | DT_SINGLELINE);
+    SetTextColor(memory, RGB(220, 214, 200));
+    rect.top = 32;
+    rect.bottom = TOOLTIP_H - 8;
+    DrawTextA(memory, hint, -1, &rect, DT_LEFT | DT_WORDBREAK);
+    {
+        unsigned char *pixels = (unsigned char *)bits;
+        int i;
+        for (i = 0; i < TOOLTIP_W * TOOLTIP_H; i++) {
+            if (pixels[i * 4 + 3] == 0 && (pixels[i * 4] || pixels[i * 4 + 1] || pixels[i * 4 + 2])) {
+                pixels[i * 4 + 3] = 255;
+            } else if (pixels[i * 4 + 3] == 0) {
+                pixels[i * 4 + 0] = 36;
+                pixels[i * 4 + 1] = 30;
+                pixels[i * 4 + 2] = 22;
+                pixels[i * 4 + 3] = 235;
+            }
+        }
+    }
+    if (SUCCEEDED(IDirect3DTexture9_LockRect(g_tooltip_texture, 0, &locked, NULL, 0))) {
+        int y;
+        for (y = 0; y < TOOLTIP_H; y++) {
+            memcpy((unsigned char *)locked.pBits + y * locked.Pitch, (unsigned char *)bits + y * TOOLTIP_W * 4,
+                   (size_t)TOOLTIP_W * 4);
+        }
+        IDirect3DTexture9_UnlockRect(g_tooltip_texture, 0);
+    }
+    SelectObject(memory, old_font);
+    SelectObject(memory, old_bitmap);
+    DeleteObject(font);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(NULL, screen);
+
+    tip_left = panel_left - TOOLTIP_W - 10.0f;
+    tip_top = panel_top + (float)(ROW_TOP + row * ROW_STEP) - 8.0f;
+    if (tip_left < 8.0f) {
+        tip_left = panel_left + 16.0f;
+        tip_top = panel_top + (float)PANEL_H - (float)TOOLTIP_H - 64.0f;
+    }
+    if (tip_top < 8.0f) {
+        tip_top = 8.0f;
+    }
+    if (tip_top + TOOLTIP_H > (float)viewport->Height - 8.0f) {
+        tip_top = (float)viewport->Height - (float)TOOLTIP_H - 8.0f;
+    }
+    draw_quad(device, g_tooltip_texture, tip_left, tip_top, (float)TOOLTIP_W, (float)TOOLTIP_H);
+}
+
 static void draw_panel(IDirect3DDevice9 *device) {
     MenuView view;
     HDC screen;
@@ -445,10 +622,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
     }
 
     if (!g_texture || g_texture_device != device) {
-        if (g_texture) {
-            IDirect3DTexture9_Release(g_texture);
-            g_texture = NULL;
-        }
+        release_menu_textures();
         if (FAILED(IDirect3DDevice9_CreateTexture(device, PANEL_W, PANEL_H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
                                                   &g_texture, NULL))) {
             if (!g_logged_texture_fail) {
@@ -522,7 +696,8 @@ static void draw_panel(IDirect3DDevice9 *device) {
                 break;
             }
             if (action == view.selected) {
-                fill_rect((unsigned char *)bits, PANEL_W * 4, 12, 116 + row * 32, PANEL_W - 24, 28, 48, 42, 28, 255);
+                fill_rect((unsigned char *)bits, PANEL_W * 4, 12, ROW_TOP + row * ROW_STEP, PANEL_W - 24, 28, 48, 42, 28,
+                          255);
             }
             snprintf(line, sizeof(line), "%s", pad_action_label(action));
             SetTextColor(memory, action == view.selected ? RGB(255, 236, 190) : RGB(220, 214, 200));
@@ -574,21 +749,19 @@ static void draw_panel(IDirect3DDevice9 *device) {
         D3DVIEWPORT9 viewport;
         float left;
         float top;
-        struct Vertex {
-            float x, y, z, rhw;
-            DWORD color;
-            float u, v;
-        } quad[4];
+        int hover;
+        int hover_row;
         IDirect3DDevice9_GetViewport(device, &viewport);
         left = (float)viewport.Width - PANEL_W - 36.0f;
         top = 48.0f;
         if (left < 16.0f) {
             left = 16.0f;
         }
-        quad[0] = (struct Vertex){left, top, 0, 1, 0xFFFFFFFF, 0, 0};
-        quad[1] = (struct Vertex){left + PANEL_W, top, 0, 1, 0xFFFFFFFF, 1, 0};
-        quad[2] = (struct Vertex){left, top + PANEL_H, 0, 1, 0xFFFFFFFF, 0, 1};
-        quad[3] = (struct Vertex){left + PANEL_W, top + PANEL_H, 0, 1, 0xFFFFFFFF, 1, 1};
+        hover = hovered_action(&view, left, top);
+        hover_row = hover >= 0 ? pad_tab_row(hover) - view.scroll : 0;
+        if (hover_row < 0) {
+            hover_row = 0;
+        }
         {
             IDirect3DStateBlock9 *state = NULL;
             IDirect3DVertexShader9 *vertex_shader = NULL;
@@ -618,7 +791,6 @@ static void draw_panel(IDirect3DDevice9 *device) {
             }
             IDirect3DDevice9_SetVertexShader(device, NULL);
             IDirect3DDevice9_SetPixelShader(device, NULL);
-            IDirect3DDevice9_SetTexture(device, 0, (IDirect3DBaseTexture9 *)g_texture);
             IDirect3DDevice9_SetFVF(device, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
             IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHABLENDENABLE, TRUE);
             IDirect3DDevice9_SetRenderState(device, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
@@ -630,7 +802,8 @@ static void draw_panel(IDirect3DDevice9 *device) {
             IDirect3DDevice9_SetRenderState(device, D3DRS_SCISSORTESTENABLE, FALSE);
             IDirect3DDevice9_SetRenderState(device, D3DRS_CULLMODE, D3DCULL_NONE);
             IDirect3DDevice9_SetRenderState(device, D3DRS_LIGHTING, FALSE);
-            IDirect3DDevice9_DrawPrimitiveUP(device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
+            draw_quad(device, g_texture, left, top, (float)PANEL_W, (float)PANEL_H);
+            draw_tooltip(device, hover, left, top, hover_row, &viewport);
             if (state) {
                 IDirect3DStateBlock9_Apply(state);
                 IDirect3DStateBlock9_Release(state);
@@ -710,11 +883,7 @@ static HRESULT WINAPI hook_present(IDirect3DDevice9 *device, const RECT *src, co
 }
 
 static HRESULT WINAPI hook_reset(IDirect3DDevice9 *device, D3DPRESENT_PARAMETERS *params) {
-    if (g_texture) {
-        IDirect3DTexture9_Release(g_texture);
-        g_texture = NULL;
-        g_texture_device = NULL;
-    }
+    release_menu_textures();
     return g_reset(device, params);
 }
 

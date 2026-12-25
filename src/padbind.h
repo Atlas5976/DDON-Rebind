@@ -120,6 +120,7 @@ void pad_config_defaults(PadConfig *cfg);
 void pad_config_game_layout(PadConfig *cfg);
 const char *pad_action_key(int action);
 const char *pad_action_label(int action);
+const char *pad_action_hint(int action);
 int pad_action_from_key(const char *key);
 int pad_action_kb(int action);
 int pad_action_kb_count(int action);
