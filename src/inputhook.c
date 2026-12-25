@@ -17,6 +17,7 @@ static void *g_target;
 static int g_installed;
 static int g_logged_miss;
 static int g_scan_attempts;
+static DWORD g_scan_retry_tick;
 static int g_pending_touch;
 static int g_pending_type;
 static int g_pending_mode;
@@ -470,13 +471,17 @@ void inputhook_poll(void) {
     if (g_installed) {
         return;
     }
-    if (g_scan_attempts >= 20) {
+    if (g_scan_attempts >= 3) {
+        return;
+    }
+    if (g_scan_retry_tick && GetTickCount() - g_scan_retry_tick < 2000) {
         return;
     }
     g_scan_attempts++;
+    g_scan_retry_tick = GetTickCount();
     target = find_get_key_common();
     if (!target) {
-        if (!g_logged_miss && g_scan_attempts >= 20) {
+        if (!g_logged_miss && g_scan_attempts >= 3) {
             pad_runtime_log("grab split hook not found");
             g_logged_miss = 1;
         }
@@ -484,7 +489,7 @@ void inputhook_poll(void) {
     }
     if (!install_hook(target)) {
         pad_runtime_log("grab split hook could not be installed");
-        g_scan_attempts = 20;
+        g_scan_attempts = 3;
         return;
     }
     snprintf(line, sizeof(line), "grab split hook installed at=%08lX", (unsigned long)target);

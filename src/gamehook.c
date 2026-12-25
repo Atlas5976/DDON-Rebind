@@ -30,7 +30,12 @@ typedef struct FoundPad {
 
 static PadConfig g_cfg;
 static CRITICAL_SECTION g_lock;
+static CRITICAL_SECTION g_pub_lock;
 static int g_lock_ready;
+static PadConfig g_pub_cfg;
+static KeyMasks g_pub_masks;
+static KeyEntrySnap g_pub_touch;
+static int g_pub_ready;
 static char g_log_path[MAX_PATH];
 static HANDLE g_thread;
 static volatile LONG g_stop;
@@ -65,6 +70,7 @@ static int g_tables_at_pass;
 static int g_logged_reject;
 static int g_pad_done;
 static int g_pads_at_pass;
+static int g_pad_passes;
 static int g_logged_interact;
 static KeyEntrySnap g_touch_original;
 static int g_touch_original_ready;
@@ -578,6 +584,30 @@ static void scan_key_tables(void) {
     }
 }
 
+static void publish_snapshot(void) {
+    if (!g_lock_ready) {
+        return;
+    }
+    EnterCriticalSection(&g_pub_lock);
+    g_pub_cfg = g_cfg;
+    g_pub_masks = g_masks;
+    g_pub_touch = g_touch_original;
+    g_pub_ready = g_masks_ready && g_touch_original_ready;
+    LeaveCriticalSection(&g_pub_lock);
+}
+
+static void finish_pad_pass(void) {
+    g_pad_passes++;
+    if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
+        g_pad_done = 1;
+    } else if (g_pad_passes >= 2) {
+        /* A miss must not restart a full memory walk every tick. */
+        g_pad_done = 1;
+    }
+    g_pads_at_pass = g_pad_count;
+    g_pad_addr = 0x10000;
+}
+
 static int already_have_pad(uintptr_t setting) {
     int i;
     for (i = 0; i < g_pad_count; i++) {
@@ -608,24 +638,16 @@ static void scan_pad_tables(void) {
         uintptr_t end;
         uintptr_t cursor;
         if (g_pad_addr >= limit || !VirtualQuery((void *)g_pad_addr, &info, sizeof(info))) {
-            if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
-                g_pad_done = 1;
-            }
-            g_pads_at_pass = g_pad_count;
-            g_pad_addr = 0x10000;
+            finish_pad_pass();
             return;
         }
         if (!region_span(&info, &base, &end)) {
-            if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
-                g_pad_done = 1;
-            }
-            g_pads_at_pass = g_pad_count;
-            g_pad_addr = 0x10000;
+            finish_pad_pass();
             return;
         }
         cursor = g_pad_addr > base ? g_pad_addr : base;
-        if (info.State == MEM_COMMIT && !(info.Protect & PAGE_GUARD) && readable_protect(info.Protect) &&
-            info.RegionSize >= bytes) {
+        if (info.State == MEM_COMMIT && info.Type == MEM_PRIVATE && !(info.Protect & PAGE_GUARD) &&
+            readable_protect(info.Protect) && info.RegionSize >= bytes) {
             cursor = (cursor + 3u) & ~(uintptr_t)3u;
             while (range_fits(cursor, end, bytes) && g_pad_count < MAX_PAD_TABLES) {
                 uint32_t setting[PAD_SETTING_COUNT];
@@ -646,11 +668,7 @@ static void scan_pad_tables(void) {
             }
         }
         if (end <= g_pad_addr) {
-            if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
-                g_pad_done = 1;
-            }
-            g_pads_at_pass = g_pad_count;
-            g_pad_addr = 0x10000;
+            finish_pad_pass();
             return;
         }
         g_pad_addr = end;
@@ -804,6 +822,7 @@ static void discover(void) {
             g_touch_original = g_tables[i].original[0x02];
             g_touch_original_ready = 1;
             g_tables_at_pass = g_table_count;
+            publish_snapshot();
             snprintf(line, sizeof(line),
                      "learned masks A=%08lX B=%08lX X=%08lX Y=%08lX LB=%08lX LT=%08lX LB flag=%04X tables=%d",
                      (unsigned long)g_masks.button[BTN_A], (unsigned long)g_masks.button[BTN_B],
@@ -845,6 +864,7 @@ void gamehook_tick(void) {
             g_logged_pads = 1;
         }
         apply_all(&cfg);
+        publish_snapshot();
         if (!g_logged_interact && g_table_count > 0) {
             uint32_t object = 0;
             KeyEntrySnap live;
@@ -904,14 +924,17 @@ void gamehook_set_config(const PadConfig *cfg) {
     if (g_masks_ready) {
         apply_all(&g_cfg);
     }
+    publish_snapshot();
     LeaveCriticalSection(&g_lock);
 }
 
 void gamehook_start(const char *log_path) {
     if (!g_lock_ready) {
         InitializeCriticalSection(&g_lock);
+        InitializeCriticalSection(&g_pub_lock);
         g_lock_ready = 1;
         pad_config_defaults(&g_cfg);
+        publish_snapshot();
     }
     if (log_path) {
         lstrcpynA(g_log_path, log_path, MAX_PATH);
@@ -936,28 +959,34 @@ int gamehook_copy_config(PadConfig *cfg) {
     if (!g_lock_ready || !cfg) {
         return 0;
     }
-    EnterCriticalSection(&g_lock);
-    *cfg = g_cfg;
-    LeaveCriticalSection(&g_lock);
+    EnterCriticalSection(&g_pub_lock);
+    *cfg = g_pub_cfg;
+    LeaveCriticalSection(&g_pub_lock);
     return 1;
 }
 
 int gamehook_copy_masks(KeyMasks *masks) {
-    if (!g_lock_ready || !masks || !g_masks_ready) {
+    int ready;
+    if (!g_lock_ready || !masks) {
         return 0;
     }
-    EnterCriticalSection(&g_lock);
-    *masks = g_masks;
-    LeaveCriticalSection(&g_lock);
-    return 1;
+    EnterCriticalSection(&g_pub_lock);
+    *masks = g_pub_masks;
+    ready = g_pub_ready;
+    LeaveCriticalSection(&g_pub_lock);
+    return ready;
 }
 
 int gamehook_touch_original(KeyEntrySnap *snap) {
-    if (!snap || !g_touch_original_ready) {
+    int ready;
+    if (!snap || !g_lock_ready) {
         return 0;
     }
-    *snap = g_touch_original;
-    return 1;
+    EnterCriticalSection(&g_pub_lock);
+    *snap = g_pub_touch;
+    ready = g_pub_ready;
+    LeaveCriticalSection(&g_pub_lock);
+    return ready;
 }
 
 void gamehook_stop(void) {
