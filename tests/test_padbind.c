@@ -455,6 +455,12 @@ int main(void) {
             expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 5,
                    "job scan reads the vocation when the player context ends before 15008 bytes");
             fake.size = 0x1C000;
+            put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0);
+            put_u32(bytes, 0x17000 + 64, 0);
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 5,
+                   "job scan reads the vocation before the owner pointer is linked");
+            expect(jobscan_read_info_job(&mem, info, &job) && job == 5,
+                   "job scan rereads the live vocation from the player info");
             free(bytes);
         }
     }

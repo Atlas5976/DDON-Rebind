@@ -32,6 +32,8 @@ int jobscan_read_job(const JobScanMem *mem, uintptr_t context, uintptr_t owner, 
 int jobscan_manager_player(const JobScanMem *mem, uintptr_t manager, uintptr_t *player);
 int jobscan_find_player_info(const JobScanMem *mem, uintptr_t player, uintptr_t *info, uintptr_t *owner, int *job);
 int jobscan_logged_in_job(const JobScanMem *mem, uintptr_t info, uintptr_t owner, int *job);
+int jobscan_read_info_job(const JobScanMem *mem, uintptr_t info, int *job);
+int jobscan_player_context(const JobScanMem *mem, uintptr_t player);
 
 #ifdef __cplusplus
 }

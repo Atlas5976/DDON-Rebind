@@ -82,11 +82,15 @@ static uintptr_t g_job_player;
 static uintptr_t g_job_info;
 static uintptr_t g_job_owner;
 static uintptr_t g_job_scan_addr;
+static uintptr_t g_job_image_addr;
+static int g_job_phase;
 static int g_job;
 static volatile LONG g_pub_job;
 static int g_logged_job;
 static int g_logged_job_wait;
 static int g_logged_job_miss;
+static int g_job_manager_hits;
+static int g_job_player_hits;
 static DWORD g_job_retry_tick;
 
 static int readable_protect(DWORD protect) {
@@ -883,13 +887,23 @@ static int refresh_logged_in_job(void) {
     uintptr_t info = 0;
     uintptr_t owner = 0;
     int job = 0;
-    if (!g_job_manager || !jobscan_manager_player(&g_job_mem, g_job_manager, &player)) {
+    if (g_job_info && jobscan_read_info_job(&g_job_mem, g_job_info, &job)) {
+        if (g_job_player && jobscan_find_player_info(&g_job_mem, g_job_player, &info, &owner, &job)) {
+            g_job_info = info;
+            g_job_owner = owner;
+        }
+        if (job != g_job) {
+            g_logged_job = 0;
+        }
+        publish_job(job);
+        return 1;
+    }
+    if (g_job_manager && jobscan_manager_player(&g_job_mem, g_job_manager, &player)) {
+        g_job_player = player;
+    }
+    if (!g_job_player || !jobscan_find_player_info(&g_job_mem, g_job_player, &info, &owner, &job)) {
         return 0;
     }
-    if (!jobscan_find_player_info(&g_job_mem, player, &info, &owner, &job)) {
-        return 0;
-    }
-    g_job_player = player;
     g_job_info = info;
     g_job_owner = owner;
     if (job != g_job) {
@@ -899,18 +913,14 @@ static int refresh_logged_in_job(void) {
     return 1;
 }
 
-static int accept_job_manager(uintptr_t manager) {
-    uintptr_t player = 0;
+static int accept_player_context(uintptr_t player) {
     uintptr_t info = 0;
     uintptr_t owner = 0;
     int job = 0;
-    if (!jobscan_manager_player(&g_job_mem, manager, &player)) {
+    if (!player || !jobscan_find_player_info(&g_job_mem, player, &info, &owner, &job)) {
         return 0;
     }
-    if (!jobscan_find_player_info(&g_job_mem, player, &info, &owner, &job)) {
-        return 0;
-    }
-    g_job_manager = manager;
+    g_job_player_hits++;
     g_job_player = player;
     g_job_info = info;
     g_job_owner = owner;
@@ -918,23 +928,112 @@ static int accept_job_manager(uintptr_t manager) {
     return 1;
 }
 
+static int accept_job_manager(uintptr_t manager) {
+    uintptr_t player = 0;
+    if (!jobscan_manager_player(&g_job_mem, manager, &player)) {
+        return 0;
+    }
+    g_job_manager_hits++;
+    if (!accept_player_context(player)) {
+        return 0;
+    }
+    g_job_manager = manager;
+    return 1;
+}
+
+static int scan_image_job_pointers(DWORD started) {
+    IMAGE_DOS_HEADER *dos;
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_SECTION_HEADER *section;
+    int section_index;
+    game_image_range();
+    if (!g_game_base || g_game_end <= g_game_base) {
+        return 0;
+    }
+    dos = (IMAGE_DOS_HEADER *)g_game_base;
+    nt = (IMAGE_NT_HEADERS *)(g_game_base + (uintptr_t)dos->e_lfanew);
+    section = IMAGE_FIRST_SECTION(nt);
+    if (!g_job_image_addr) {
+        g_job_image_addr = g_game_base;
+    }
+    for (section_index = 0; section_index < nt->FileHeader.NumberOfSections; section_index++) {
+        uintptr_t start = g_game_base + section[section_index].VirtualAddress;
+        uintptr_t end = start + section[section_index].Misc.VirtualSize;
+        uintptr_t cursor;
+        if (!(section[section_index].Characteristics & IMAGE_SCN_MEM_WRITE) || end <= start) {
+            continue;
+        }
+        if (g_job_image_addr >= end) {
+            continue;
+        }
+        cursor = g_job_image_addr > start ? g_job_image_addr : start;
+        cursor = (cursor + 3u) & ~(uintptr_t)3u;
+        while (cursor + 4u <= end && GetTickCount() - started < SCAN_BUDGET_MS) {
+            uint32_t target = 0;
+            if (safe_copy(cursor, &target, sizeof(target)) && target >= 0x10000u && (target & 3u) == 0 &&
+                !pointer_in_game_image(target) && accept_job_manager(target)) {
+                return 1;
+            }
+            cursor += 4u;
+        }
+        g_job_image_addr = cursor;
+        if (cursor < end) {
+            return 0;
+        }
+    }
+    g_job_phase = 1;
+    g_job_scan_addr = 0x10000;
+    return 0;
+}
+
+static int player_array_start(uintptr_t player) {
+    static const uint32_t strides[] = {15008u, 14992u};
+    size_t i;
+    if (!jobscan_player_context(&g_job_mem, player)) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(strides) / sizeof(strides[0]); i++) {
+        uintptr_t next = player + strides[i];
+        uintptr_t prev = player - strides[i];
+        if (jobscan_player_context(&g_job_mem, next) &&
+            (player < strides[i] + 0x10000u || !jobscan_player_context(&g_job_mem, prev))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void scan_current_job(void) {
     DWORD started = GetTickCount();
     uintptr_t limit = scan_limit();
-    if (g_job_manager && refresh_logged_in_job()) {
+    if ((g_job_info || g_job_player || g_job_manager) && refresh_logged_in_job()) {
         return;
     }
-    if (g_job_manager) {
+    if (g_job_info || g_job_player || g_job_manager) {
         clear_job_cache();
+        g_job_phase = 0;
+        g_job_image_addr = 0;
         g_job_scan_addr = 0x10000;
         g_job_retry_tick = 0;
     }
     if (!g_logged_job_wait) {
-        log_line("waiting for the login vocation");
+        char line[96];
+        game_image_range();
+        snprintf(line, sizeof(line), "waiting for the login vocation image=%08lX-%08lX",
+                 (unsigned long)g_game_base, (unsigned long)g_game_end);
+        log_line(line);
         g_logged_job_wait = 1;
     }
     if (g_job_retry_tick && GetTickCount() - g_job_retry_tick < 1000) {
         return;
+    }
+    if (g_job_phase == 0) {
+        if (scan_image_job_pointers(started)) {
+            return;
+        }
+        if (g_job_phase == 0) {
+            return;
+        }
     }
     if (!g_job_scan_addr) {
         g_job_scan_addr = 0x10000;
@@ -948,9 +1047,9 @@ static void scan_current_job(void) {
             continue;
         }
         end = (uintptr_t)info.BaseAddress + info.RegionSize;
-        if (info.State != MEM_COMMIT || info.Type != MEM_PRIVATE || (info.Protect & PAGE_GUARD) ||
-            !readable_protect(info.Protect) || pointer_in_game_image(g_job_scan_addr) ||
-            end < g_job_scan_addr + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u + 4u) {
+        if (info.State != MEM_COMMIT || (info.Type != MEM_PRIVATE && info.Type != MEM_MAPPED) ||
+            (info.Protect & PAGE_GUARD) || !readable_protect(info.Protect) ||
+            pointer_in_game_image(g_job_scan_addr)) {
             g_job_scan_addr = end > g_job_scan_addr ? end : g_job_scan_addr + 0x1000u;
             continue;
         }
@@ -958,32 +1057,35 @@ static void scan_current_job(void) {
         if (cursor & 3u) {
             cursor = (cursor + 3u) & ~(uintptr_t)3u;
         }
-        while (cursor + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u + 4u <= end &&
-               GetTickCount() - started < SCAN_BUDGET_MS) {
+        while (cursor + 4u <= end && GetTickCount() - started < SCAN_BUDGET_MS) {
             unsigned char block[65536];
             uintptr_t remain = end - cursor;
             size_t want = remain < sizeof(block) ? (size_t)remain : sizeof(block);
             size_t offset;
             size_t step;
-            if (!safe_copy(cursor, block, want)) {
+            if (want < 4u || !safe_copy(cursor, block, want)) {
                 cursor += 4u;
                 continue;
             }
-            for (offset = 0; offset + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u + 4u <= want; offset += 4u) {
+            for (offset = 0; offset + 4u <= want; offset += 4u) {
                 uint32_t vtable = 0;
-                uint32_t player = 0;
-                uint32_t list_vtable = 0;
                 memcpy(&vtable, block + offset, sizeof(vtable));
-                memcpy(&player, block + offset + JOB_MANAGER_PLAYER_OFF, sizeof(player));
-                memcpy(&list_vtable, block + offset + JOB_MANAGER_LIST_OFF, sizeof(list_vtable));
-                if (pointer_in_game_image(vtable) && pointer_in_game_image(list_vtable) && player >= 0x10000u &&
-                    (player & 3u) == 0 && !pointer_in_game_image(player) && accept_job_manager(cursor + offset)) {
+                if (!pointer_in_game_image(vtable)) {
+                    continue;
+                }
+                if (g_job_phase == 1 && accept_job_manager(cursor + offset)) {
                     return;
                 }
+                if (g_job_phase == 2 && player_array_start(cursor + offset) &&
+                    accept_player_context(cursor + offset) && g_job >= 1) {
+                    g_job_manager = 0;
+                    return;
+                }
+                if (g_job_phase == 2 && g_job_player == cursor + offset && g_job < 1) {
+                    clear_job_cache();
+                }
             }
-            step = want > JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u + 4u
-                       ? want - (JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2u)
-                       : want;
+            step = want > 4u ? want - 4u : want;
             cursor += step & ~(uintptr_t)3u;
             if (step < 4u) {
                 break;
@@ -992,10 +1094,20 @@ static void scan_current_job(void) {
         g_job_scan_addr = cursor < end ? cursor : end;
     }
     if (g_job_scan_addr >= limit) {
+        if (g_job_phase == 1) {
+            g_job_phase = 2;
+            g_job_scan_addr = 0x10000;
+            return;
+        }
+        g_job_phase = 0;
+        g_job_image_addr = 0;
         g_job_scan_addr = 0x10000;
         g_job_retry_tick = GetTickCount();
         if (!g_logged_job_miss) {
-            log_line("vocation scan found no login player");
+            char line[120];
+            snprintf(line, sizeof(line), "vocation scan found no login player managers=%d players=%d",
+                     g_job_manager_hits, g_job_player_hits);
+            log_line(line);
             g_logged_job_miss = 1;
         }
     }
