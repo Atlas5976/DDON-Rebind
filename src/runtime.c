@@ -9,8 +9,6 @@
 
 static HMODULE g_module;
 static PadConfig g_cfg;
-static PadProfiles g_profiles;
-static int g_job;
 static FILETIME g_stamp;
 static char g_path[MAX_PATH];
 static char g_log_path[MAX_PATH];
@@ -68,33 +66,14 @@ void pad_runtime_log(const char *text) {
     fclose(file);
 }
 
-static void apply_live_locked(void) {
-    pad_profiles_select(&g_profiles, g_job, &g_cfg);
-    gamehook_set_config(&g_cfg);
-}
-
-static void note_job_locked(int job) {
-    char line[96];
-    if (job == g_job) {
-        return;
-    }
-    g_job = job;
-    pad_set_vocation(job);
-    apply_live_locked();
-    if (job >= 1) {
-        snprintf(line, sizeof(line), "current vocation %s", pad_vocation_name(job));
-    } else {
-        snprintf(line, sizeof(line), "current vocation unknown");
-    }
-    pad_runtime_log(line);
-}
-
 void pad_runtime_reload(void) {
-    if (!pad_profiles_load(g_path, &g_profiles)) {
-        pad_profiles_defaults(&g_profiles);
-        pad_profiles_save(g_path, &g_profiles);
+    PadConfig loaded;
+    if (!pad_config_load(g_path, &loaded)) {
+        pad_config_defaults(&loaded);
+        pad_config_save(g_path, &loaded);
     }
-    apply_live_locked();
+    g_cfg = loaded;
+    gamehook_set_config(&g_cfg);
     read_stamp(&g_stamp);
 }
 
@@ -124,30 +103,22 @@ const PadConfig *pad_runtime_config(void) {
     if (CompareFileTime(&now, &g_stamp) != 0) {
         pad_runtime_reload();
     }
-    note_job_locked(gamehook_current_job());
     LeaveCriticalSection(&g_lock);
     return &g_cfg;
 }
 
 int pad_runtime_bind_action(int action, PadChord chord) {
-    PadConfig *target;
-    if (!g_ready || action < 0 || action >= PAD_ACT_COUNT || !pad_action_available(action)) {
+    if (!g_ready || action < 0 || action >= PAD_ACT_COUNT) {
         return 0;
     }
     EnterCriticalSection(&g_lock);
-    note_job_locked(gamehook_current_job());
-    if (g_profiles.profiles_enabled && g_job >= 1 && g_job <= PAD_JOB_COUNT && g_profiles.have_job[g_job]) {
-        target = &g_profiles.job[g_job];
-    } else {
-        target = &g_profiles.shared;
-    }
-    target->bind[action].chord[0] = chord;
-    target->bind[action].chord[1].buttons = 0;
-    if (!pad_profiles_save(g_path, &g_profiles)) {
+    g_cfg.bind[action].chord[0] = chord;
+    g_cfg.bind[action].chord[1].buttons = 0;
+    if (!pad_config_save(g_path, &g_cfg)) {
         LeaveCriticalSection(&g_lock);
         return 0;
     }
-    apply_live_locked();
+    gamehook_set_config(&g_cfg);
     read_stamp(&g_stamp);
     {
         char line[96];
@@ -156,78 +127,6 @@ int pad_runtime_bind_action(int action, PadChord chord) {
         snprintf(line, sizeof(line), "%s is now %s", pad_action_label(action), bind);
         pad_runtime_log(line);
     }
-    LeaveCriticalSection(&g_lock);
-    return 1;
-}
-
-int pad_runtime_job(void) {
-    pad_runtime_config();
-    return g_job;
-}
-
-int pad_runtime_profiles_enabled(void) {
-    pad_runtime_config();
-    return g_profiles.profiles_enabled;
-}
-
-int pad_runtime_set_profiles_enabled(int enabled) {
-    if (!g_ready) {
-        return 0;
-    }
-    EnterCriticalSection(&g_lock);
-    g_profiles.profiles_enabled = enabled ? 1 : 0;
-    if (!pad_profiles_save(g_path, &g_profiles)) {
-        LeaveCriticalSection(&g_lock);
-        return 0;
-    }
-    apply_live_locked();
-    read_stamp(&g_stamp);
-    LeaveCriticalSection(&g_lock);
-    return 1;
-}
-
-int pad_runtime_job_profile_exists(int job) {
-    if (job < 1 || job > PAD_JOB_COUNT) {
-        return 0;
-    }
-    pad_runtime_config();
-    return g_profiles.have_job[job];
-}
-
-int pad_runtime_create_job_profile(int job) {
-    if (!g_ready || job < 1 || job > PAD_JOB_COUNT) {
-        return 0;
-    }
-    EnterCriticalSection(&g_lock);
-    note_job_locked(gamehook_current_job());
-    g_profiles.job[job] = (job == g_job) ? g_cfg : g_profiles.shared;
-    g_profiles.job[job].enabled = g_profiles.shared.enabled;
-    g_profiles.job[job].trigger_threshold = g_profiles.shared.trigger_threshold;
-    g_profiles.have_job[job] = 1;
-    g_profiles.profiles_enabled = 1;
-    if (!pad_profiles_save(g_path, &g_profiles)) {
-        LeaveCriticalSection(&g_lock);
-        return 0;
-    }
-    apply_live_locked();
-    read_stamp(&g_stamp);
-    LeaveCriticalSection(&g_lock);
-    return 1;
-}
-
-int pad_runtime_delete_job_profile(int job) {
-    if (!g_ready || job < 1 || job > PAD_JOB_COUNT || !g_profiles.have_job[job]) {
-        return 0;
-    }
-    EnterCriticalSection(&g_lock);
-    g_profiles.have_job[job] = 0;
-    g_profiles.job[job] = g_profiles.shared;
-    if (!pad_profiles_save(g_path, &g_profiles)) {
-        LeaveCriticalSection(&g_lock);
-        return 0;
-    }
-    apply_live_locked();
-    read_stamp(&g_stamp);
     LeaveCriticalSection(&g_lock);
     return 1;
 }

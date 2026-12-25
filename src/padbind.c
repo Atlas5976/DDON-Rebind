@@ -40,133 +40,7 @@ static const char *const k_tab_labels[PAD_TAB_COUNT] = {
     "Character",
     "Job",
     "Tools",
-    "Menus",
-    "Options"
-};
-
-static int g_vocation;
-
-static const char *const k_vocation_names[PAD_JOB_COUNT + 1] = {
-    "",
-    "Fighter",
-    "Seeker",
-    "Hunter",
-    "Priest",
-    "Shield Sage",
-    "Sorcerer",
-    "Warrior",
-    "Element Archer",
-    "Alchemist",
-    "Spirit Lancer",
-    "High Scepter"
-};
-
-static const char *const k_vocation_sections[PAD_JOB_COUNT + 1] = {
-    "",
-    "Job.Fighter",
-    "Job.Seeker",
-    "Job.Hunter",
-    "Job.Priest",
-    "Job.ShieldSage",
-    "Job.Sorcerer",
-    "Job.Warrior",
-    "Job.ElementArcher",
-    "Job.Alchemist",
-    "Job.SpiritLancer",
-    "Job.HighScepter"
-};
-
-#define JOB_TAB_ACTIONS 16
-
-static const char *const k_job_action_generic[JOB_TAB_ACTIONS] = {
-    "Job action 1",  "Job action 2",  "Job action 3",  "Job action 4",
-    "Job action 5",  "Job action 6",  "Job action 7",  "Job action 8",
-    "Job action 9",  "Job action 10", "Job action 11", "Job action 12",
-    "Job action 13", "Job action 14", "Job action 15", "Job action 16"
-};
-
-/* Controller job-tab slots, in menu order. An empty name means that vocation has no action there. */
-static const char *const k_job_action_labels[PAD_JOB_COUNT + 1][JOB_TAB_ACTIONS] = {
-    {"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""},
-    {"Guard", "", "Linking Throw", "", "", "", "", "", "", "Lock-on", "", "", "", "", "", ""},
-    {"Rope Stance", "", "Linking Throw", "", "", "", "Forward Roll", "Throw Rope", "", "Lock-on", "", "", "", "", "", ""},
-    {"", "Explosive Stance", "", "", "", "", "", "", "", "Lock-on", "Aim", "Shoot", "Change stance", "Reload", "Switch Arrows", "Keen Sight"},
-    {"", "", "", "Holy Aura", "Field Shift", "", "", "", "", "Lock-on", "", "", "", "", "", ""},
-    {"Shield Lock", "Attract", "", "Force Enchantment", "Force Burst", "", "", "", "", "Lock-on", "", "", "", "", "", ""},
-    {"", "", "", "", "", "Back Move", "", "", "", "Lock-on", "", "", "", "", "", "Chanting"},
-    {"", "", "Linking Throw", "", "", "Brace", "", "", "", "Lock-on", "", "", "", "", "", ""},
-    {"Seeker Stance", "True Aid Stance", "", "", "", "", "", "", "", "Lock-on", "Aim", "Shoot", "Change stance", "Magick Eye Transference", "Healing Shroud", ""},
-    {"", "", "", "Elixir", "", "Alchemical Fuga", "", "", "Change Elixir", "Lock-on", "", "", "", "", "", ""},
-    {"", "", "", "Heal Boost", "", "Scath Move", "", "", "Attack Boost", "Lock-on", "", "", "", "", "", ""},
-    {"Will Stance", "", "", "Back Leap", "", "", "Dodge Counter Slash", "", "", "Lock-on", "", "", "", "", "", ""}
-};
-
-static const char *const k_job_action_hints[PAD_JOB_COUNT + 1][JOB_TAB_ACTIONS] = {
-    {"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""},
-    {"Raises your guard.", "", "Launches a nearby ally toward a higher spot or a large enemy.", "", "", "", "", "", "",
-     "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
-    {"Enters the rope stance.", "", "Launches a nearby ally toward a higher spot or a large enemy.", "", "", "",
-     "Rolls your character forward.", "Throws the rope toward the spot you are aiming at.", "",
-     "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
-    {"", "Enters the explosive arrow stance.", "", "", "", "", "", "", "", "Turns lock-on targeting on or off.",
-     "Aims the bow.", "Fires the shot while you are aiming.", "Switches the bow to its other aiming stance.",
-     "Reloads arrows, and a timed press during the reload can speed it up.", "Cycles through the arrow types you have equipped.",
-     "Enters keen sight while you are aiming."},
-    {"", "", "", "Releases a holy aura around you, and a second press cancels it.", "Transfers your active magick aura to an ally.",
-     "", "", "", "", "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
-    {"Locks the shield in place.", "Draws enemy attention onto you.", "",
-     "Spends one force bar to enchant nearby allies with the selected element.",
-     "Fires a ball of the selected element and spends one force bar.", "", "", "", "", "Turns lock-on targeting on or off.",
-     "", "", "", "", "", ""},
-    {"", "", "", "", "", "Dodges quickly backward.", "", "", "", "Turns lock-on targeting on or off.", "", "", "", "", "",
-     "Switches a chant into glyph input."},
-    {"", "", "Launches a nearby ally toward a higher spot or a large enemy.", "", "",
-     "Braces against an enemy attack and builds the revenge gauge.", "", "", "", "Turns lock-on targeting on or off.",
-     "", "", "", "", "", ""},
-    {"Enters Seeker Stance.", "Enters True Aid Stance.", "", "", "", "", "", "", "", "Turns lock-on targeting on or off.",
-     "Aims the magick bow.", "Fires the shot while you are aiming.", "Switches the magick bow to its other stance.",
-     "Switches magick arrow targeting between single-lock and multi-lock.", "Heals your wounds.", ""},
-    {"", "", "", "Unleashes the elixir you have ready.", "",
-     "Propels you backward with an alchemical burst that can explode on contact.", "", "", "Switches the elixir you have ready.",
-     "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
-    {"", "", "", "Starts Heal Boost, or cancels the boost that is already running.", "",
-     "Ducks out of an enemy attack and can build the spirit gauge.", "", "",
-     "Starts Attack Boost, or cancels the boost that is already running.", "Turns lock-on targeting on or off.",
-     "", "", "", "", "", ""},
-    {"Enters Will Stance.", "", "", "Leaps away from a nearby enemy and spends one magick gauge.", "", "",
-     "Counters after a dodge.", "", "", "Turns lock-on targeting on or off.", "", "", "", "", "", ""}
-};
-
-static const char *const k_option_labels[PAD_OPTION_COUNT] = {
-    "Current vocation",
-    "Job profiles",
-    "Fighter profile",
-    "Seeker profile",
-    "Hunter profile",
-    "Priest profile",
-    "Shield Sage profile",
-    "Sorcerer profile",
-    "Warrior profile",
-    "Element Archer profile",
-    "Alchemist profile",
-    "Spirit Lancer profile",
-    "High Scepter profile"
-};
-
-static const char *const k_option_hints[PAD_OPTION_COUNT] = {
-    "Shows the vocation the game is using right now.",
-    "Turns job profiles on or off, and a vocation change then loads that vocation's saved bindings.",
-    "Creates a Fighter binding profile, and X removes it.",
-    "Creates a Seeker binding profile, and X removes it.",
-    "Creates a Hunter binding profile, and X removes it.",
-    "Creates a Priest binding profile, and X removes it.",
-    "Creates a Shield Sage binding profile, and X removes it.",
-    "Creates a Sorcerer binding profile, and X removes it.",
-    "Creates a Warrior binding profile, and X removes it.",
-    "Creates an Element Archer binding profile, and X removes it.",
-    "Creates an Alchemist binding profile, and X removes it.",
-    "Creates a Spirit Lancer binding profile, and X removes it.",
-    "Creates a High Scepter binding profile, and X removes it."
+    "Menus"
 };
 
 /* Indices follow the PC client's key-custom table. Interact writes the touch
@@ -191,22 +65,22 @@ static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"CustomSkillExtra", "Custom skill extra input", 0x81, -1, -1, TAB_CHARACTER, "Default"},
     {"CustomSkillChange", "Custom skill palette", 0x08, -1, 0x34, TAB_CHARACTER, "Default"},
     {"Shake", "Shake while clinging", 0x17, -1, -1, TAB_CHARACTER, "Default"},
-    {"Guard", "Guard / weapon stance", 0x0A, -1, -1, TAB_JOB, "LB"},
-    {"Attract", "Attract", 0x09, -1, -1, TAB_JOB, "Default"},
-    {"LinkingThrow", "Linking throw", 0x19, -1, -1, TAB_JOB, "Default"},
-    {"JobAction1", "Job action 1", 0x04, -1, -1, TAB_JOB, "Default"},
-    {"JobAction2", "Job action 2", 0x05, -1, -1, TAB_JOB, "Default"},
-    {"JobAction3", "Job action 3", 0x18, -1, -1, TAB_JOB, "Default"},
-    {"Roll", "Forward roll", 0x58, -1, -1, TAB_JOB, "Default"},
-    {"ThrowRope", "Throw rope", 0x5A, -1, -1, TAB_JOB, "Default"},
-    {"ElixirChange", "Change elixir", 0x59, -1, -1, TAB_JOB, "Default"},
-    {"LockOn", "Lock-on mode", 0x1B, -1, 0x23, TAB_JOB, "RS"},
-    {"Aim", "Aim", 0x16, -1, -1, TAB_JOB, "Default"},
-    {"Shoot", "Shoot", 0x14, -1, 0x2A, TAB_JOB, "Default"},
-    {"ChangeStance", "Change stance", 0x5C, -1, -1, TAB_JOB, "Default"},
-    {"Reload", "Reload", 0x57, -1, -1, TAB_JOB, "Default"},
-    {"SwitchArrows", "Switch arrows", 0x56, -1, -1, TAB_JOB, "Default"},
-    {"KeenSight", "Keen sight / chant", 0x12, -1, -1, TAB_JOB, "Default"},
+    {"Guard", "Job action 1", 0x0A, -1, -1, TAB_JOB, "LB"},
+    {"Attract", "Job action 2", 0x09, -1, -1, TAB_JOB, "Default"},
+    {"LinkingThrow", "Job action 3", 0x19, -1, -1, TAB_JOB, "Default"},
+    {"JobAction1", "Job action 4", 0x04, -1, -1, TAB_JOB, "Default"},
+    {"JobAction2", "Job action 5", 0x05, -1, -1, TAB_JOB, "Default"},
+    {"JobAction3", "Job action 6", 0x18, -1, -1, TAB_JOB, "Default"},
+    {"Roll", "Job action 7", 0x58, -1, -1, TAB_JOB, "Default"},
+    {"ThrowRope", "Job action 8", 0x5A, -1, -1, TAB_JOB, "Default"},
+    {"ElixirChange", "Job action 9", 0x59, -1, -1, TAB_JOB, "Default"},
+    {"LockOn", "Job action 10", 0x1B, -1, 0x23, TAB_JOB, "RS"},
+    {"Aim", "Job action 11", 0x16, -1, -1, TAB_JOB, "Default"},
+    {"Shoot", "Job action 12", 0x14, -1, 0x2A, TAB_JOB, "Default"},
+    {"ChangeStance", "Job action 13", 0x5C, -1, -1, TAB_JOB, "Default"},
+    {"Reload", "Job action 14", 0x57, -1, -1, TAB_JOB, "Default"},
+    {"SwitchArrows", "Job action 15", 0x56, -1, -1, TAB_JOB, "Default"},
+    {"KeenSight", "Job action 16", 0x12, -1, -1, TAB_JOB, "Default"},
     {"CameraReset", "Camera reset", 0x0B, 0x52, 0x28, TAB_TOOLS, "RS"},
     {"Chat", "Chat", 0x39, 0x50, 0x38, TAB_TOOLS, "Back"},
     {"Minimap", "Activate mini-map", 0x69, -1, -1, TAB_TOOLS, "Default"},
@@ -310,23 +184,9 @@ const char *pad_action_key(int action) {
     return k_actions[action].key;
 }
 
-static int job_tab_slot(int action) {
-    if (action < ACT_GUARD || action > ACT_KEEN_SIGHT) {
-        return -1;
-    }
-    return action - ACT_GUARD;
-}
-
 const char *pad_action_label(int action) {
-    int slot = job_tab_slot(action);
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return "";
-    }
-    if (slot >= 0) {
-        if (g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT && k_job_action_labels[g_vocation][slot][0]) {
-            return k_job_action_labels[g_vocation][slot];
-        }
-        return k_job_action_generic[slot];
     }
     return k_actions[action].label;
 }
@@ -350,22 +210,22 @@ const char *pad_action_hint(int action) {
         "Supplies the extra press some custom skills ask for after they start.",
         "Switches between the main and sub custom-skill palettes.",
         "Shakes the enemy while you are clinging to it.",
-        "Raises your guard, or enters the weapon stance for your current job.",
-        "Draws enemy attention onto you.",
-        "Launches a nearby ally toward a higher spot or a large enemy.",
-        "Uses the first job action for your current vocation.",
-        "Uses the second job action for your current vocation.",
-        "Uses the third job action for your current vocation.",
-        "Rolls your character forward.",
-        "Throws the rope toward the spot you are aiming at.",
-        "Switches the elixir you have ready.",
-        "Turns lock-on targeting on or off.",
-        "Aims the bow.",
-        "Fires the shot while you are aiming.",
-        "Switches the bow to its other aiming stance.",
-        "Reloads arrows, and a timed press during the reload can speed it up.",
-        "Cycles through the arrow types you have equipped.",
-        "Enters keen sight while you are aiming.",
+        "Fighter: Guard\nSeeker: Rope Stance\nShield Sage: Shield Lock\nElement Archer: Seeker Stance\nHigh Scepter: Will Stance",
+        "Hunter: Explosive Stance\nShield Sage: Attract\nElement Archer: True Aid Stance",
+        "Fighter: Linking Throw\nSeeker: Linking Throw\nWarrior: Linking Throw",
+        "Priest: Holy Aura\nShield Sage: Force Enchantment\nAlchemist: Elixir\nSpirit Lancer: Heal Boost\nHigh Scepter: Back Leap",
+        "Priest: Field Shift\nShield Sage: Force Burst",
+        "Sorcerer: Back Move\nWarrior: Brace\nAlchemist: Alchemical Fuga\nSpirit Lancer: Scath Move",
+        "Seeker: Forward Roll\nHigh Scepter: Dodge Counter Slash",
+        "Seeker: Throw Rope",
+        "Alchemist: Change Elixir\nSpirit Lancer: Attack Boost",
+        "Fighter: Lock-on\nSeeker: Lock-on\nHunter: Lock-on\nPriest: Lock-on\nShield Sage: Lock-on\nSorcerer: Lock-on\nWarrior: Lock-on\nElement Archer: Lock-on\nAlchemist: Lock-on\nSpirit Lancer: Lock-on\nHigh Scepter: Lock-on",
+        "Hunter: Aim\nElement Archer: Aim",
+        "Hunter: Shoot\nElement Archer: Shoot",
+        "Hunter: Change stance\nElement Archer: Change stance",
+        "Hunter: Reload\nElement Archer: Magick Eye Transference",
+        "Hunter: Switch Arrows\nElement Archer: Healing Shroud",
+        "Hunter: Keen Sight\nSorcerer: Chanting\nHigh Scepter: Camera control during Ruin Blade lock-on",
         "Moves the camera back behind your character.",
         "Opens chat, or closes chat when it is already open.",
         "Shows or hides the mini-map.",
@@ -389,97 +249,10 @@ const char *pad_action_hint(int action) {
         "Moves the selected item to the left.",
         "Moves the selected item to the right."
     };
-    int slot;
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return "";
     }
-    slot = job_tab_slot(action);
-    if (slot >= 0) {
-        if (g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT) {
-            if (k_job_action_hints[g_vocation][slot][0]) {
-                return k_job_action_hints[g_vocation][slot];
-            }
-            return "Your current vocation has no action on this row.";
-        }
-        return "Uses this job action on the controller.";
-    }
     return hints[action];
-}
-
-void pad_set_vocation(int job) {
-    if (job < 1 || job > PAD_JOB_COUNT) {
-        g_vocation = 0;
-        return;
-    }
-    g_vocation = job;
-}
-
-int pad_vocation(void) {
-    return g_vocation;
-}
-
-const char *pad_vocation_name(int job) {
-    if (job < 1 || job > PAD_JOB_COUNT) {
-        return "";
-    }
-    return k_vocation_names[job];
-}
-
-const char *pad_vocation_section(int job) {
-    if (job < 1 || job > PAD_JOB_COUNT) {
-        return "";
-    }
-    return k_vocation_sections[job];
-}
-
-int pad_vocation_from_section(const char *section) {
-    int job;
-    if (!section) {
-        return 0;
-    }
-    for (job = 1; job <= PAD_JOB_COUNT; job++) {
-        if (ieq(section, k_vocation_sections[job])) {
-            return job;
-        }
-    }
-    return 0;
-}
-
-int pad_action_available(int action) {
-    int slot = job_tab_slot(action);
-    if (slot < 0 || g_vocation < 1 || g_vocation > PAD_JOB_COUNT) {
-        return 1;
-    }
-    return k_job_action_labels[g_vocation][slot][0] != 0;
-}
-
-int pad_tab_is_options(int tab) {
-    return tab == PAD_TAB_OPTIONS;
-}
-
-int pad_option_count(void) {
-    return PAD_OPTION_COUNT;
-}
-
-const char *pad_option_label(int row) {
-    if (row < 0 || row >= PAD_OPTION_COUNT) {
-        return "";
-    }
-    return k_option_labels[row];
-}
-
-const char *pad_option_hint(int row) {
-    if (row < 0 || row >= PAD_OPTION_COUNT) {
-        return "";
-    }
-    return k_option_hints[row];
-}
-
-int pad_option_job(int row) {
-    if (row < 2 || row >= PAD_OPTION_COUNT) {
-        return 0;
-    }
-    return row - 1;
 }
 
 int pad_action_from_key(const char *key) {

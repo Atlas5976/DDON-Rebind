@@ -10,6 +10,5 @@ void gamehook_tick(void);
 int gamehook_copy_config(PadConfig *cfg);
 int gamehook_copy_masks(KeyMasks *masks);
 int gamehook_touch_original(KeyEntrySnap *snap);
-int gamehook_current_job(void);
 
 #endif

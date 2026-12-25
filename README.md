@@ -69,14 +69,11 @@ Build the native binder with `make linux`, then bind actions on Linux from the g
 
 1. Press Back and the right stick together, or press Insert.
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
-3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, Menus, and Options.
-4. Select an action, or move the mouse over a row. A one-sentence tooltip explains that action, and it disappears when you leave the row. Confirm starts a 5 second listen for the controller the game is using. The Job tab lists generic job actions. After you log in, those rows take the current vocation's controller actions. A row that vocation does not use stays gray and cannot be bound.
+3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, and Menus.
+4. Select an action, or move the mouse over a row. A tooltip explains that action, and it disappears when you leave the row. The Job tab lists Job action 1 through Job action 16, and each of those tooltips names the vocation action on that row. Confirm starts a 5 second listen for the controller the game is using.
 5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Interact is now LT`.
 6. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
-7. The Options tab shows the detected vocation. Confirm on Job profiles turns vocation-specific bindings on or off. Confirm on a vocation row creates that vocation's profile. X removes the profile. While job profiles are on, switching vocation loads that vocation's profile, or the shared bindings when that vocation has no profile.
-8. Cancel closes the menu.
-
-Until you log in, the Options tab shows the vocation as not detected and the Job tab keeps the generic Job action names. After login, `ddo_padbind.log` records `found vocation id` and `current vocation`. Changing vocation updates those names and the Job tab. If a full scan finishes first, the log records `vocation scan found no login player` with the manager and player counts, and keeps looking. The scan accepts a vocation only from the logged-in player's linked player-info object.
+7. Cancel closes the menu.
 
 Interact is the contextual prompt on world objects. Grab is grappling an enemy or clinging to a colossal foe. Those two start on B and can be bound separately. Activate mini-map and Mini-map scale are on the Tools tab. Chat, the multi shortcut, and simple communication are on that tab as well. Multi shortcut is the hold button that opens the controller shortcut palette. The Menus tab covers the game menu, confirm, cancel, the menu face and shoulder buttons, and item movement. Keyboard shortcut slots stay on the keyboard bindings, because the options menu uses either keyboard input or controller input.
 
@@ -105,6 +102,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, vocation job-action names, login vocation detection, and job binding profiles. The Windows binder and the Linux binder edit the shared bindings and leave vocation profiles in the ini. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, and the generic job-action tooltips. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

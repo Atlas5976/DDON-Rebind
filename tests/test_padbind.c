@@ -1,7 +1,6 @@
 #include "../src/capture.h"
 #include "../src/config.h"
 #include "../src/inputsplit.h"
-#include "../src/jobscan.h"
 #include "../src/keytable.h"
 #include "../src/padbind.h"
 
@@ -67,11 +66,6 @@ static uint16_t get_u16(unsigned char *bytes, size_t addr) {
     return value;
 }
 
-static int fake_in_image(void *ctx, uintptr_t addr) {
-    (void)ctx;
-    return addr >= 0x10000 && addr < 0x11000;
-}
-
 int main(void) {
     PadConfig cfg;
     PadState state;
@@ -98,52 +92,36 @@ int main(void) {
                pad_action_kb(ACT_MULTI) == 0x37,
            "keyboard shortcut slots are gone and the controller multi shortcut stays");
     expect(strcmp(pad_tab_label(pad_action_tab(ACT_CHAT)), "Tools") == 0, "chat stays on the Tools tab");
-    expect(pad_tab_count() == 5 && strcmp(pad_tab_label(PAD_TAB_OPTIONS), "Options") == 0,
-           "options is the fifth tab");
     expect(pad_tab_action_count(0) + pad_tab_action_count(1) + pad_tab_action_count(2) + pad_tab_action_count(3) ==
                PAD_ACT_COUNT,
            "every action belongs to one tab");
-    pad_set_vocation(4);
-    expect(strcmp(pad_action_label(ACT_JOB1), "Holy Aura") == 0 && strcmp(pad_action_label(ACT_JOB2), "Field Shift") == 0,
-           "priest job actions use the priest names");
-    expect(!pad_action_available(ACT_JOB3) && !pad_action_available(ACT_GUARD),
-           "priest has no third job action or guard");
-    pad_set_vocation(1);
-    expect(strcmp(pad_action_label(ACT_GUARD), "Guard") == 0 && !pad_action_available(ACT_JOB1) &&
-               !pad_action_available(ACT_ELIXIR),
-           "fighter keeps guard and has no elixir action");
-    pad_set_vocation(6);
-    expect(strcmp(pad_action_label(ACT_JOB3), "Back Move") == 0 && pad_action_available(ACT_JOB3) &&
-               !pad_action_available(ACT_JOB1),
-           "sorcerer keeps only the back move job action");
-    pad_set_vocation(10);
-    expect(strcmp(pad_action_label(ACT_ELIXIR), "Attack Boost") == 0 &&
-               strcmp(pad_action_label(ACT_JOB1), "Heal Boost") == 0 && pad_action_available(ACT_ELIXIR),
-           "spirit lancer renames the elixir slot to Attack Boost");
-    pad_set_vocation(0);
-    expect(strcmp(pad_action_label(ACT_GUARD), "Job action 1") == 0 &&
-               strcmp(pad_action_label(ACT_JOB1), "Job action 4") == 0 && pad_action_available(ACT_GUARD),
-           "unknown vocation keeps the generic job action rows");
     {
         int action;
         int hints_ok = 1;
         for (action = 0; action < PAD_ACT_COUNT; action++) {
             const char *hint = pad_action_hint(action);
             const char *dot = hint ? strchr(hint, '.') : NULL;
+            if (action >= ACT_GUARD && action <= ACT_KEEN_SIGHT) {
+                if (!hint || !hint[0] || !strchr(hint, ':')) {
+                    hints_ok = 0;
+                }
+                continue;
+            }
             if (!hint || !hint[0] || !dot || dot[1] != 0 || strchr(dot + 1, '.')) {
                 hints_ok = 0;
             }
         }
-        pad_set_vocation(10);
-        for (action = 0; action < PAD_ACT_COUNT; action++) {
-            const char *hint = pad_action_hint(action);
-            const char *dot = hint ? strchr(hint, '.') : NULL;
-            if (!hint || !hint[0] || !dot || dot[1] != 0 || strchr(dot + 1, '.')) {
-                hints_ok = 0;
-            }
-        }
-        pad_set_vocation(0);
-        expect(hints_ok, "every action has one tooltip sentence");
+        expect(hints_ok, "every action has a tooltip");
+        expect(strcmp(pad_action_label(ACT_GUARD), "Job action 1") == 0 &&
+                   strcmp(pad_action_label(ACT_KEEN_SIGHT), "Job action 16") == 0,
+               "job tab rows use generic job action names");
+        expect(strstr(pad_action_hint(ACT_GUARD), "Fighter: Guard") != NULL &&
+                   strstr(pad_action_hint(ACT_GUARD), "Seeker: Rope Stance") != NULL &&
+                   strstr(pad_action_hint(ACT_GUARD), "Hunter:") == NULL,
+               "job action tooltips list only the vocations that use that row");
+        expect(strstr(pad_action_hint(ACT_ELIXIR), "Spirit Lancer: Attack Boost") != NULL &&
+                   strstr(pad_action_hint(ACT_LOCKON), "High Scepter: Lock-on") != NULL,
+               "job action tooltips name the vocation action on that row");
         expect(pad_action_hint(ACT_GRAB)[0] != 0 && strstr(pad_action_hint(ACT_MULTI), "shortcut palette") != NULL,
                "grab and multi shortcut tooltips describe those actions");
     }
@@ -353,142 +331,6 @@ int main(void) {
         }
 
         free(fake.bytes);
-    }
-
-    {
-        const char *path = "build/test_profiles.ini";
-        PadProfiles profiles;
-        PadConfig live;
-        FILE *file;
-        pad_profiles_defaults(&profiles);
-        profiles.shared.bind[ACT_JUMP].chord[0].buttons = pad_button_bit(BTN_A);
-        profiles.have_job[4] = 1;
-        profiles.job[4] = profiles.shared;
-        profiles.job[4].bind[ACT_JUMP].chord[0].buttons = pad_button_bit(BTN_X);
-        expect(pad_profiles_save(path, &profiles), "job profile save");
-        expect(pad_profiles_load(path, &profiles) && profiles.have_job[4] && !profiles.have_job[1],
-               "saved priest profile loads and fighter stays shared");
-        pad_profiles_select(&profiles, 4, &live);
-        expect(live.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_X), "priest profile replaces the shared jump");
-        pad_profiles_select(&profiles, 1, &live);
-        expect(live.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_A), "fighter without a profile keeps shared jump");
-        profiles.profiles_enabled = 0;
-        pad_profiles_select(&profiles, 4, &live);
-        expect(live.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_A),
-               "job profiles off keeps the shared bindings");
-        file = fopen(path, "rb");
-        expect(file != NULL, "profile file exists");
-        if (file) {
-            fclose(file);
-        }
-        remove(path);
-    }
-
-    {
-        unsigned char *bytes = (unsigned char *)calloc(1, 0x1C000);
-        FakeMem fake;
-        JobScanMem mem;
-        int job = 0;
-        uintptr_t owner = 0;
-        uintptr_t player = 0;
-        uintptr_t info = 0;
-        uint32_t job_off = 0;
-        int index;
-        expect(bytes != NULL, "job scan fixture");
-        if (bytes) {
-            fake.bytes = bytes;
-            fake.size = 0x1C000;
-            put_u32(bytes, 0x10000, 0x10100);
-            put_u32(bytes, 0x10100, 0x10200);
-            put_u32(bytes, 0x11000, 0x10000);
-            bytes[0x11000 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
-            put_u32(bytes, 0x11000 + JOB_CONTEXT_OWNER_OFF, 0x18000);
-            bytes[0x11000 + JOB_CONTEXT_JOB_OFF] = 5;
-            put_u32(bytes, 0x18000, 0x10000);
-            put_u32(bytes, 0x18000 + 64, 0x11000);
-            put_u32(bytes, 0x12000, 0x10000);
-            put_u32(bytes, 0x12000 + JOB_MANAGER_PLAYER_OFF, 0x14000);
-            put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF, 0x10000);
-            put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE, 0x10000);
-            put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF + JOB_MANAGER_LIST_STRIDE * 2, 0x10000);
-            put_u32(bytes, 0x14000, 0x10000);
-            bytes[0x14000 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_CONTEXT_ID;
-            put_u32(bytes, 0x14040, 0x10000);
-            bytes[0x14040 + JOB_CONTEXT_ID_OFF] = 2;
-            put_u32(bytes, 0x14040 + JOB_CONTEXT_OWNER_OFF, 0x18000);
-            bytes[0x14040 + JOB_CONTEXT_JOB_OFF] = 4;
-            put_u32(bytes, 0x14200, 0x10000);
-            bytes[0x14200 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
-            put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x18000);
-            bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 0xFF;
-            put_u32(bytes, 0x14200 + 32, 0x14000);
-            for (index = 0; index < 10; index++) {
-                put_u32(bytes, 0x14200 + 128 + index * JOB_INFO_STRIDE, 0x10100);
-            }
-            put_u32(bytes, 0x18000 + 64, 0x11000);
-            mem.read = fake_read;
-            mem.in_image = fake_in_image;
-            mem.ctx = &fake;
-            expect(jobscan_match(&mem, 0x11000, &job, &owner) && job == 5 && owner == 0x18000,
-                   "job scan reads the vocation from the player context");
-            bytes[0x11000 + JOB_CONTEXT_JOB_OFF] = 8;
-            expect(jobscan_read_job(&mem, 0x11000, 0x18000, &job) && job == 8,
-                   "job scan notices a vocation change");
-            put_u32(bytes, 0x18000 + 64, 0);
-            put_u32(bytes, 0x18000 + JOB_OWNER_SCAN_BYTES - 4, 0x11000);
-            expect(jobscan_owner_points_back(&mem, 0x18000, 0x11000),
-                   "job scan finds the owner pointer at the end of the player object");
-            put_u32(bytes, 0x18000 + 64, 0x14200);
-            put_u32(bytes, 0x18000 + 68, 0x14040);
-            put_u32(bytes, 0x14100, 0x10000);
-            bytes[0x14100 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
-            put_u32(bytes, 0x14100 + JOB_CONTEXT_OWNER_OFF, 0x17100);
-            bytes[0x14100 + JOB_CONTEXT_JOB_OFF] = 4;
-            put_u32(bytes, 0x17100, 0x10000);
-            put_u32(bytes, 0x17100 + 64, 0x14100);
-            expect(jobscan_manager_player(&mem, 0x12000, &player) && player == 0x14000,
-                   "job scan finds the local player from the context manager");
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 0 &&
-                       job_off == JOB_CONTEXT_JOB_OFF,
-                   "job scan waits while the login vocation is unset");
-            bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 10;
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 10,
-                   "job scan ignores a linked Priest decoy that is not the player info");
-            expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 10,
-                   "job scan publishes the vocation after login");
-            bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 5;
-            expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 5,
-                   "job scan notices a vocation change after login");
-            put_u32(bytes, 0x18000, 0x10000);
-            put_u32(bytes, 0x17000, 0x10000);
-            put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x17000);
-            put_u32(bytes, 0x17000 + 64, 0x14200);
-            fake.size = 0x14000 + 14992;
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 5,
-                   "job scan reads the vocation when the player context ends before 15008 bytes");
-            fake.size = 0x1C000;
-            put_u32(bytes, 0x14100 + JOB_CONTEXT_OWNER_OFF, 0);
-            put_u32(bytes, 0x17100 + 64, 0);
-            put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0);
-            put_u32(bytes, 0x17000 + 64, 0);
-            put_u32(bytes, 0x14300, 0x10000);
-            bytes[0x14300 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
-            bytes[0x14300 + JOB_CONTEXT_JOB_OFF] = 4;
-            expect(!jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off),
-                   "job scan rejects an unlinked Priest object");
-            put_u32(bytes, 0x14200 + 24, 0x17000);
-            bytes[0x14200 + 28] = 11;
-            put_u32(bytes, 0x17000 + 64, 0x14200);
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 11 &&
-                       job_off == 28,
-                   "job scan reads the vocation from the byte after the owner pointer");
-            expect(jobscan_read_info_job(&mem, info, job_off, &job) && job == 11,
-                   "job scan rereads the live vocation from the player info");
-            bytes[0x14200 + 28] = 10;
-            expect(jobscan_read_info_job(&mem, info, job_off, &job) && job == 10,
-                   "job scan notices a later vocation change");
-            free(bytes);
-        }
     }
 
     if (g_fails) {
