@@ -76,43 +76,65 @@ static const char *const k_vocation_sections[PAD_JOB_COUNT + 1] = {
     "Job.HighScepter"
 };
 
-/* Key-config slots 0x04, 0x05, and 0x18. An empty name means that vocation has no action there. */
-static const char *const k_job_action_labels[PAD_JOB_COUNT + 1][3] = {
-    {"", "", ""},
-    {"", "", ""},
-    {"", "", ""},
-    {"", "", ""},
-    {"Holy Aura", "Field Shift", ""},
-    {"Force Enchantment", "Force Burst", ""},
-    {"", "", "Back Move"},
-    {"", "", "Brace"},
-    {"", "", ""},
-    {"Elixir", "", "Alchemical Fuga"},
-    {"Heal Boost", "", "Scar Move"},
-    {"Back Leap", "", ""}
+#define JOB_TAB_ACTIONS 16
+
+static const char *const k_job_action_generic[JOB_TAB_ACTIONS] = {
+    "Job action 1",  "Job action 2",  "Job action 3",  "Job action 4",
+    "Job action 5",  "Job action 6",  "Job action 7",  "Job action 8",
+    "Job action 9",  "Job action 10", "Job action 11", "Job action 12",
+    "Job action 13", "Job action 14", "Job action 15", "Job action 16"
 };
 
-static const char *const k_job_action_hints[PAD_JOB_COUNT + 1][3] = {
-    {"", "", ""},
-    {"", "", ""},
-    {"", "", ""},
-    {"", "", ""},
-    {"Releases a holy aura around you, and a second press cancels it.",
-     "Transfers your active magick aura to an ally.",
-     ""},
-    {"Spends one force bar to enchant nearby allies with the selected element.",
-     "Fires a ball of the selected element and spends one force bar.",
-     ""},
-    {"", "", "Dodges quickly backward."},
-    {"", "", "Braces against an enemy attack and builds the revenge gauge."},
-    {"", "", ""},
-    {"Unleashes the elixir you have ready.",
-     "",
-     "Propels you backward with an alchemical burst that can explode on contact."},
-    {"Starts Heal Boost, or cancels the boost that is already running.",
-     "",
-     "Ducks out of an enemy attack and can build the spirit gauge."},
-    {"Leaps away from a nearby enemy and spends one magick gauge.", "", ""}
+/* Controller job-tab slots, in menu order. An empty name means that vocation has no action there. */
+static const char *const k_job_action_labels[PAD_JOB_COUNT + 1][JOB_TAB_ACTIONS] = {
+    {"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""},
+    {"Guard", "", "Linking Throw", "", "", "", "", "", "", "Lock-on", "", "", "", "", "", ""},
+    {"Rope Stance", "", "Linking Throw", "", "", "", "Forward Roll", "Throw Rope", "", "Lock-on", "", "", "", "", "", ""},
+    {"", "Explosive Stance", "", "", "", "", "", "", "", "Lock-on", "Aim", "Shoot", "Change stance", "Reload", "Switch Arrows", "Keen Sight"},
+    {"", "", "", "Holy Aura", "Field Shift", "", "", "", "", "Lock-on", "", "", "", "", "", ""},
+    {"Shield Lock", "Attract", "", "Force Enchantment", "Force Burst", "", "", "", "", "Lock-on", "", "", "", "", "", ""},
+    {"", "", "", "", "", "Back Move", "", "", "", "Lock-on", "", "", "", "", "", "Chanting"},
+    {"", "", "Linking Throw", "", "", "Brace", "", "", "", "Lock-on", "", "", "", "", "", ""},
+    {"Seeker Stance", "True Aid Stance", "", "", "", "", "", "", "", "Lock-on", "Aim", "Shoot", "Change stance", "Magick Eye Transference", "Healing Shroud", ""},
+    {"", "", "", "Elixir", "", "Alchemical Fuga", "", "", "Change Elixir", "Lock-on", "", "", "", "", "", ""},
+    {"", "", "", "Heal Boost", "", "Scath Move", "", "", "Attack Boost", "Lock-on", "", "", "", "", "", ""},
+    {"Will Stance", "", "", "Back Leap", "", "", "Dodge Counter Slash", "", "", "Lock-on", "", "", "", "", "", ""}
+};
+
+static const char *const k_job_action_hints[PAD_JOB_COUNT + 1][JOB_TAB_ACTIONS] = {
+    {"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""},
+    {"Raises your guard.", "", "Launches a nearby ally toward a higher spot or a large enemy.", "", "", "", "", "", "",
+     "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
+    {"Enters the rope stance.", "", "Launches a nearby ally toward a higher spot or a large enemy.", "", "", "",
+     "Rolls your character forward.", "Throws the rope toward the spot you are aiming at.", "",
+     "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
+    {"", "Enters the explosive arrow stance.", "", "", "", "", "", "", "", "Turns lock-on targeting on or off.",
+     "Aims the bow.", "Fires the shot while you are aiming.", "Switches the bow to its other aiming stance.",
+     "Reloads arrows, and a timed press during the reload can speed it up.", "Cycles through the arrow types you have equipped.",
+     "Enters keen sight while you are aiming."},
+    {"", "", "", "Releases a holy aura around you, and a second press cancels it.", "Transfers your active magick aura to an ally.",
+     "", "", "", "", "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
+    {"Locks the shield in place.", "Draws enemy attention onto you.", "",
+     "Spends one force bar to enchant nearby allies with the selected element.",
+     "Fires a ball of the selected element and spends one force bar.", "", "", "", "", "Turns lock-on targeting on or off.",
+     "", "", "", "", "", ""},
+    {"", "", "", "", "", "Dodges quickly backward.", "", "", "", "Turns lock-on targeting on or off.", "", "", "", "", "",
+     "Switches a chant into glyph input."},
+    {"", "", "Launches a nearby ally toward a higher spot or a large enemy.", "", "",
+     "Braces against an enemy attack and builds the revenge gauge.", "", "", "", "Turns lock-on targeting on or off.",
+     "", "", "", "", "", ""},
+    {"Enters Seeker Stance.", "Enters True Aid Stance.", "", "", "", "", "", "", "", "Turns lock-on targeting on or off.",
+     "Aims the magick bow.", "Fires the shot while you are aiming.", "Switches the magick bow to its other stance.",
+     "Switches magick arrow targeting between single-lock and multi-lock.", "Heals your wounds.", ""},
+    {"", "", "", "Unleashes the elixir you have ready.", "",
+     "Propels you backward with an alchemical burst that can explode on contact.", "", "", "Switches the elixir you have ready.",
+     "Turns lock-on targeting on or off.", "", "", "", "", "", ""},
+    {"", "", "", "Starts Heal Boost, or cancels the boost that is already running.", "",
+     "Ducks out of an enemy attack and can build the spirit gauge.", "", "",
+     "Starts Attack Boost, or cancels the boost that is already running.", "Turns lock-on targeting on or off.",
+     "", "", "", "", "", ""},
+    {"Enters Will Stance.", "", "", "Leaps away from a nearby enemy and spends one magick gauge.", "", "",
+     "Counters after a dodge.", "", "", "Turns lock-on targeting on or off.", "", "", "", "", "", ""}
 };
 
 static const char *const k_option_labels[PAD_OPTION_COUNT] = {
@@ -288,15 +310,23 @@ const char *pad_action_key(int action) {
     return k_actions[action].key;
 }
 
+static int job_tab_slot(int action) {
+    if (action < ACT_GUARD || action > ACT_KEEN_SIGHT) {
+        return -1;
+    }
+    return action - ACT_GUARD;
+}
+
 const char *pad_action_label(int action) {
-    int slot;
+    int slot = job_tab_slot(action);
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return "";
     }
-    slot = action - ACT_JOB1;
-    if (slot >= 0 && slot < 3 && g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT &&
-        k_job_action_labels[g_vocation][slot][0]) {
-        return k_job_action_labels[g_vocation][slot];
+    if (slot >= 0) {
+        if (g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT && k_job_action_labels[g_vocation][slot][0]) {
+            return k_job_action_labels[g_vocation][slot];
+        }
+        return k_job_action_generic[slot];
     }
     return k_actions[action].label;
 }
@@ -363,12 +393,15 @@ const char *pad_action_hint(int action) {
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return "";
     }
-    slot = action - ACT_JOB1;
-    if (slot >= 0 && slot < 3 && g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT) {
-        if (k_job_action_hints[g_vocation][slot][0]) {
-            return k_job_action_hints[g_vocation][slot];
+    slot = job_tab_slot(action);
+    if (slot >= 0) {
+        if (g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT) {
+            if (k_job_action_hints[g_vocation][slot][0]) {
+                return k_job_action_hints[g_vocation][slot];
+            }
+            return "Your current vocation has no action on this row.";
         }
-        return "Your current vocation has no action on this row.";
+        return "Uses this job action on the controller.";
     }
     return hints[action];
 }
@@ -413,8 +446,8 @@ int pad_vocation_from_section(const char *section) {
 }
 
 int pad_action_available(int action) {
-    int slot = action - ACT_JOB1;
-    if (slot < 0 || slot >= 3 || g_vocation < 1 || g_vocation > PAD_JOB_COUNT) {
+    int slot = job_tab_slot(action);
+    if (slot < 0 || g_vocation < 1 || g_vocation > PAD_JOB_COUNT) {
         return 1;
     }
     return k_job_action_labels[g_vocation][slot][0] != 0;

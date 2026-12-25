@@ -106,16 +106,23 @@ int main(void) {
     pad_set_vocation(4);
     expect(strcmp(pad_action_label(ACT_JOB1), "Holy Aura") == 0 && strcmp(pad_action_label(ACT_JOB2), "Field Shift") == 0,
            "priest job actions use the priest names");
-    expect(!pad_action_available(ACT_JOB3), "priest has no third job action");
+    expect(!pad_action_available(ACT_JOB3) && !pad_action_available(ACT_GUARD),
+           "priest has no third job action or guard");
     pad_set_vocation(1);
-    expect(!pad_action_available(ACT_JOB1) && !pad_action_available(ACT_JOB2) && !pad_action_available(ACT_JOB3),
-           "fighter has no job-action slots");
+    expect(strcmp(pad_action_label(ACT_GUARD), "Guard") == 0 && !pad_action_available(ACT_JOB1) &&
+               !pad_action_available(ACT_ELIXIR),
+           "fighter keeps guard and has no elixir action");
     pad_set_vocation(6);
     expect(strcmp(pad_action_label(ACT_JOB3), "Back Move") == 0 && pad_action_available(ACT_JOB3) &&
                !pad_action_available(ACT_JOB1),
            "sorcerer keeps only the back move job action");
+    pad_set_vocation(10);
+    expect(strcmp(pad_action_label(ACT_ELIXIR), "Attack Boost") == 0 &&
+               strcmp(pad_action_label(ACT_JOB1), "Heal Boost") == 0 && pad_action_available(ACT_ELIXIR),
+           "spirit lancer renames the elixir slot to Attack Boost");
     pad_set_vocation(0);
-    expect(strcmp(pad_action_label(ACT_JOB1), "Job action 1") == 0 && pad_action_available(ACT_JOB1),
+    expect(strcmp(pad_action_label(ACT_GUARD), "Job action 1") == 0 &&
+               strcmp(pad_action_label(ACT_JOB1), "Job action 4") == 0 && pad_action_available(ACT_GUARD),
            "unknown vocation keeps the generic job action rows");
     {
         int action;
@@ -378,34 +385,52 @@ int main(void) {
     }
 
     {
-        unsigned char *bytes = (unsigned char *)calloc(1, 0x18000);
+        unsigned char *bytes = (unsigned char *)calloc(1, 0x1C000);
         FakeMem fake;
         JobScanMem mem;
         int job = 0;
         uintptr_t owner = 0;
+        uintptr_t player = 0;
+        uintptr_t info = 0;
         expect(bytes != NULL, "job scan fixture");
         if (bytes) {
             fake.bytes = bytes;
-            fake.size = 0x18000;
+            fake.size = 0x1C000;
             put_u32(bytes, 0x10000, 0x10100);
             put_u32(bytes, 0x10100, 0x10200);
             put_u32(bytes, 0x11000, 0x10000);
-            put_u32(bytes, 0x11000 + JOB_CONTEXT_OWNER_OFF, 0x14000);
+            put_u32(bytes, 0x11000 + JOB_CONTEXT_OWNER_OFF, 0x18000);
             bytes[0x11000 + JOB_CONTEXT_JOB_OFF] = 5;
+            put_u32(bytes, 0x18000, 0x10000);
+            put_u32(bytes, 0x18000 + 64, 0x11000);
+            put_u32(bytes, 0x12000, 0x10000);
+            put_u32(bytes, 0x12000 + JOB_MANAGER_PLAYER_OFF, 0x14000);
+            put_u32(bytes, 0x12000 + JOB_MANAGER_LIST_OFF, 0x10000);
             put_u32(bytes, 0x14000, 0x10000);
-            put_u32(bytes, 0x14000 + 64, 0x11000);
+            put_u32(bytes, 0x14200, 0x10000);
+            put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x18000);
+            bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 0xFF;
+            put_u32(bytes, 0x18000 + 64, 0x11000);
             mem.read = fake_read;
             mem.in_image = fake_in_image;
             mem.ctx = &fake;
-            expect(jobscan_match(&mem, 0x11000, &job, &owner) && job == 5 && owner == 0x14000,
+            expect(jobscan_match(&mem, 0x11000, &job, &owner) && job == 5 && owner == 0x18000,
                    "job scan reads the vocation from the player context");
             bytes[0x11000 + JOB_CONTEXT_JOB_OFF] = 8;
-            expect(jobscan_read_job(&mem, 0x11000, 0x14000, &job) && job == 8,
+            expect(jobscan_read_job(&mem, 0x11000, 0x18000, &job) && job == 8,
                    "job scan notices a vocation change");
-            put_u32(bytes, 0x14000 + 64, 0);
-            put_u32(bytes, 0x14000 + JOB_OWNER_SCAN_BYTES - 4, 0x11000);
-            expect(jobscan_owner_points_back(&mem, 0x14000, 0x11000),
+            put_u32(bytes, 0x18000 + 64, 0);
+            put_u32(bytes, 0x18000 + JOB_OWNER_SCAN_BYTES - 4, 0x11000);
+            expect(jobscan_owner_points_back(&mem, 0x18000, 0x11000),
                    "job scan finds the owner pointer at the end of the player object");
+            put_u32(bytes, 0x18000 + 64, 0x14200);
+            expect(jobscan_manager_player(&mem, 0x12000, &player) && player == 0x14000,
+                   "job scan finds the local player from the context manager");
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 0,
+                   "job scan waits while the login vocation is unset");
+            bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 10;
+            expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 10,
+                   "job scan publishes the vocation after login");
             free(bytes);
         }
     }
