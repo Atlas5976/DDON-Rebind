@@ -75,7 +75,7 @@ Build the native binder with `make linux`, then bind actions on Linux from the g
 6. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
 7. Cancel closes the menu.
 
-Interact is the contextual prompt on world objects. Grab is grappling an enemy or clinging to a colossal foe. Those two start on B and can be bound separately. Activate mini-map and Mini-map scale are on the Tools tab. Chat, the multi shortcut, and simple communication are on that tab as well. The Menus tab covers the game menu, confirm, cancel, the menu face and shoulder buttons, and item movement.
+Interact is the contextual prompt on world objects. Grab is grappling an enemy or clinging to a colossal foe. Those two start on B and can be bound separately. Activate mini-map and Mini-map scale are on the Tools tab. Chat, the multi shortcut, and simple communication are on that tab as well. Multi shortcut is the hold button that opens the controller shortcut palette. The Menus tab covers the game menu, confirm, cancel, the menu face and shoulder buttons, and item movement. Keyboard shortcut slots stay on the keyboard bindings, because the options menu uses either keyboard input or controller input.
 
 ## Bind actions
 

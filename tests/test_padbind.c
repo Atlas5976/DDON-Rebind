@@ -88,6 +88,9 @@ int main(void) {
     expect(pad_action_from_key("DirectChat") < 0 && pad_action_from_key("ShortcutMap") < 0 &&
                pad_action_from_key("MapZoomIn") < 0,
            "menu rows the controller cannot use are gone");
+    expect(pad_action_from_key("Multi1") < 0 && pad_action_from_key("Multi12") < 0 &&
+               pad_action_kb(ACT_MULTI) == 0x37,
+           "keyboard shortcut slots are gone and the controller multi shortcut stays");
     expect(strcmp(pad_tab_label(pad_action_tab(ACT_CHAT)), "Tools") == 0, "chat stays on the Tools tab");
     expect(pad_tab_action_count(0) + pad_tab_action_count(1) + pad_tab_action_count(2) + pad_tab_action_count(3) ==
                PAD_ACT_COUNT,

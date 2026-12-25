@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define PAD_ACT_COUNT 67
+#define PAD_ACT_COUNT 55
 #define PAD_TAB_COUNT 4
 #define PAD_BTN_COUNT 16
 #define PAD_CHORD_ALT 2
@@ -55,18 +55,6 @@ enum {
     ACT_MAP_CURSOR,
     ACT_MULTI,
     ACT_QUICKCHAT,
-    ACT_MULTI1,
-    ACT_MULTI2,
-    ACT_MULTI3,
-    ACT_MULTI4,
-    ACT_MULTI5,
-    ACT_MULTI6,
-    ACT_MULTI7,
-    ACT_MULTI8,
-    ACT_MULTI9,
-    ACT_MULTI10,
-    ACT_MULTI11,
-    ACT_MULTI12,
     ACT_MENU,
     ACT_CONFIRM,
     ACT_CANCEL,
