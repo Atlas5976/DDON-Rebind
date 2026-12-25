@@ -216,7 +216,8 @@ static void print_list(void) {
     for (action = 0; action < PAD_ACT_COUNT; action++) {
         char bind[96];
         pad_bind_format(&g_cfg.bind[action], bind, (int)sizeof(bind));
-        printf("%2d  %-22s  %s\n", action + 1, pad_action_label(action), bind);
+        printf("%2d  %-10s  %-28s  %s\n", action + 1, pad_tab_label(pad_action_tab(action)), pad_action_label(action),
+               bind);
     }
 }
 

@@ -77,6 +77,16 @@ int main(void) {
     expect(cfg.bind[ACT_CONFIRM].chord[0].buttons == pad_button_bit(BTN_A), "confirm defaults to A");
     expect(cfg.bind[ACT_CANCEL].chord[0].buttons == pad_button_bit(BTN_B), "cancel defaults to B");
     expect(pad_chord_is_keep(cfg.bind[ACT_CUSTOM1].chord[0]), "custom skills start on the game default");
+    expect(pad_action_kb(ACT_INTERACT) == 0x02 && pad_action_kb_at(ACT_INTERACT, 1) == 0x7E,
+           "interact writes the field action and the grab-item slot");
+    expect(pad_action_kb(ACT_MINIMAP) == 0x69 && pad_action_kb(ACT_MINIMAP_SCALE) == 0x6A,
+           "mini-map actions use the client mini-map slots");
+    expect(pad_action_kb(ACT_SHORTCUT_MAP) == 0x36, "map shortcut uses the client map slot");
+    expect(pad_action_from_key("Grab") == ACT_INTERACT, "older Grab entries load as Interact / Grab");
+    expect(strcmp(pad_tab_label(pad_action_tab(ACT_SHORTCUT_MAP)), "Menus") == 0, "map shortcut is on the Menus tab");
+    expect(pad_tab_action_count(0) + pad_tab_action_count(1) + pad_tab_action_count(2) + pad_tab_action_count(3) ==
+               PAD_ACT_COUNT,
+           "every action belongs to one tab");
     expect(pad_chord_parse("Keep", &chord) && pad_chord_is_keep(chord), "older Keep entries still load");
     pad_chord_format(chord, text, (int)sizeof(text));
     expect(strcmp(text, "Default") == 0, "Keep is shown as Default");
@@ -184,7 +194,8 @@ int main(void) {
         put_u32(fake.bytes, OBJS + 0x43 * KEY_OBJECT_SIZE + 16, 0x0800); /* RT */
         put_u32(fake.bytes, OBJS + 0x3D * KEY_OBJECT_SIZE + 16, 0x0010); /* start */
         put_u32(fake.bytes, OBJS + 0x50 * KEY_OBJECT_SIZE + 16, 0x0020); /* back */
-        put_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16, 0x2000); /* grab B */
+        put_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16, 0x2000); /* grab item B */
+        put_u32(fake.bytes, OBJS + 0x50 * KEY_OBJECT_SIZE + 16, 0x0020); /* select back */
 
         expect(key_table_valid(&mem, PTRS, &layout), "fabricated key table validates");
         fake.bytes[OBJS + 5 * KEY_OBJECT_SIZE + 5] = 9;
@@ -213,23 +224,31 @@ int main(void) {
         expect(get_u32(fake.bytes, OBJS + 0x01 * KEY_OBJECT_SIZE + 16) == 0x1000, "jump stays on A");
         expect(get_u32(fake.bytes, OBJS + 0x3C * KEY_OBJECT_SIZE + 16) == 0x1000, "confirm moves to A");
         expect(get_u32(fake.bytes, OBJS + 0x3B * KEY_OBJECT_SIZE + 16) == 0x2000, "cancel moves to B");
-        expect(get_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16) == 0x4000, "custom skill uses the X mask");
-        expect((get_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12) & 0x0002) != 0,
+        expect(get_u32(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 16) == 0x4000, "custom skill uses the X mask");
+        expect((get_u16(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 12) & 0x0002) != 0,
                "custom skill requires the LB modifier");
-        cfg.bind[ACT_GRAB].chord[0].buttons = pad_button_bit(BTN_LT);
+        cfg.bind[ACT_INTERACT].chord[0].buttons = pad_button_bit(BTN_LT);
         g_write_count = 0;
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can be rebound to LT");
-        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x0400, "grab uses the LT mask");
-        expect((get_u16(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 12) & 0x0001) != 0, "grab stays enabled on LT");
-        expect((get_u16(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 12) & 0x0008) == 0,
+        expect(get_u32(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 16) == 0x0400, "interact uses the LT mask");
+        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x0400, "grab item uses the LT mask");
+        expect((get_u16(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 12) & 0x0001) != 0, "grab stays enabled on LT");
+        expect((get_u16(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 12) & 0x0008) == 0,
                "LT alone is the grab button, not a modifier");
-        expect(g_write_count >= 3 && g_write_addrs[0] == OBJS + 0x7E * KEY_OBJECT_SIZE + 16 &&
-                   g_write_addrs[1] == OBJS + 0x7E * KEY_OBJECT_SIZE + 20 &&
-                   g_write_addrs[2] == OBJS + 0x7E * KEY_OBJECT_SIZE + 12,
+        expect(g_write_count >= 3 && g_write_addrs[0] == OBJS + 0x02 * KEY_OBJECT_SIZE + 16 &&
+                   g_write_addrs[1] == OBJS + 0x02 * KEY_OBJECT_SIZE + 20 &&
+                   g_write_addrs[2] == OBJS + 0x02 * KEY_OBJECT_SIZE + 12,
                "grab writes the LT mask before the valid bit");
-        cfg.bind[ACT_GRAB].chord[0].buttons = PAD_CHORD_DEFAULT;
+        cfg.bind[ACT_INTERACT].chord[0].buttons = PAD_CHORD_DEFAULT;
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can return to the game default");
-        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores grab to B");
+        expect(get_u32(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores interact to B");
+        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores grab item to B");
+        cfg.bind[ACT_SHORTCUT_MAP].chord[0].buttons = pad_button_bit(BTN_BACK);
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "map shortcut can be bound to Back");
+        expect(get_u32(fake.bytes, OBJS + 0x36 * KEY_OBJECT_SIZE + 16) == 0x0020, "map shortcut uses the Back mask");
+        cfg.bind[ACT_MINIMAP].chord[0].buttons = pad_button_bit(BTN_LT);
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "mini-map can be rebound to LT");
+        expect(get_u32(fake.bytes, OBJS + 0x69 * KEY_OBJECT_SIZE + 16) == 0x0400, "mini-map uses the LT mask");
         cfg.bind[ACT_CONFIRM].chord[0].buttons = PAD_CHORD_DEFAULT;
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "confirm can return to the game default");
         expect(get_u32(fake.bytes, OBJS + 0x3C * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores confirm to B");

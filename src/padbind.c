@@ -23,44 +23,120 @@ typedef struct ActionInfo {
     const char *key;
     const char *label;
     int kb;
+    int kb2;
     int pad_btn;
+    int tab;
     const char *fallback;
 } ActionInfo;
 
+enum {
+    TAB_CHARACTER = 0,
+    TAB_JOB,
+    TAB_TOOLS,
+    TAB_MENU
+};
+
+static const char *const k_tab_labels[PAD_TAB_COUNT] = {
+    "Character",
+    "Job",
+    "Tools",
+    "Menus"
+};
+
+/* Indices follow the PC client's key-custom table. Interact also writes the
+ * separate grab-item slot, and a few field actions share a controller slot. */
 static const ActionInfo k_actions[PAD_ACT_COUNT] = {
-    {"Jump", "Jump", 0x01, 0x1B, "A"},
-    {"Interact", "Interact", 0x02, 0x20, "B"},
-    {"Confirm", "Confirm", 0x3C, 0x00, "A"},
-    {"Cancel", "Cancel", 0x3B, 0x01, "B"},
-    {"Grab", "Grab item", 0x7E, -1, "B"},
-    {"LightAttack", "Light attack", 0x0C, 0x1C, "X"},
-    {"HeavyAttack", "Heavy attack", 0x0D, 0x1D, "Y"},
-    {"NormalSkill1", "Normal skill 1", 0x04, -1, "Default"},
-    {"NormalSkill2", "Normal skill 2", 0x05, -1, "Default"},
-    {"NormalSkill3", "Normal skill 3", 0x06, -1, "Default"},
-    {"NormalSkill4", "Normal skill 4", 0x07, -1, "Default"},
-    {"CustomSkill1", "Custom skill 1", 0x0E, -1, "Default"},
-    {"CustomSkill2", "Custom skill 2", 0x0F, -1, "Default"},
-    {"CustomSkill3", "Custom skill 3", 0x10, -1, "Default"},
-    {"CustomSkill4", "Custom skill 4", 0x11, -1, "Default"},
-    {"CustomSkillChange", "Custom skill change", 0x08, 0x34, "Default"},
-    {"Guard", "Guard / weapon stance", 0x03, -1, "LB"},
-    {"Dash", "Dash / sheathe", 0x21, 0x27, "LS"},
-    {"CameraReset", "Camera reset", 0x0B, 0x28, "RS"},
-    {"LockOn", "Lock on", 0x1B, 0x23, "RS"},
-    {"Shoot", "Shoot", 0x14, 0x2A, "Default"},
-    {"Avoid", "Avoid", 0x18, -1, "Default"},
-    {"Roll", "Roll", 0x58, -1, "Default"},
-    {"Menu", "Menu", 0x3D, 0x02, "Start"},
-    {"Chat", "Chat", 0x39, 0x38, "Back"},
-    {"MultiShortcut", "Multi shortcut", 0x37, 0x35, "LT"},
-    {"QuickChat", "Quick communication", 0x38, 0x36, "RT"},
-    {"DpadUp", "D-pad Up", 0x22, 0x30, "DpadUp"},
-    {"DpadDown", "D-pad Down", 0x23, 0x31, "DpadDown"},
-    {"DpadLeft", "D-pad Left", 0x24, 0x32, "DpadLeft"},
-    {"DpadRight", "D-pad Right", 0x25, 0x33, "DpadRight"},
-    {"MainWeapon", "Main weapon", 0x09, 0x21, "Default"},
-    {"SubWeapon", "Sub weapon", 0x0A, 0x22, "Default"}
+    {"Jump", "Jump", 0x01, -1, 0x1B, TAB_CHARACTER, "A"},
+    {"Interact", "Interact / Grab", 0x02, 0x7E, 0x20, TAB_CHARACTER, "B"},
+    {"HoldWeapon", "Hold weapon", 0x03, -1, -1, TAB_CHARACTER, "Default"},
+    {"Dash", "Dash", 0x21, 0x51, 0x27, TAB_CHARACTER, "LS"},
+    {"AutoRun", "Auto-run", 0x20, -1, -1, TAB_CHARACTER, "Default"},
+    {"NormalSkill1", "Normal skill 1", 0x0C, -1, 0x1C, TAB_CHARACTER, "X"},
+    {"NormalSkill2", "Normal skill 2", 0x0D, -1, 0x1D, TAB_CHARACTER, "Y"},
+    {"NormalSkill3", "Normal skill 3", 0x06, -1, -1, TAB_CHARACTER, "Default"},
+    {"NormalSkill4", "Normal skill 4", 0x07, -1, -1, TAB_CHARACTER, "Default"},
+    {"CustomSkill1", "Custom skill 1", 0x10, -1, -1, TAB_CHARACTER, "Default"},
+    {"CustomSkill2", "Custom skill 2", 0x11, -1, -1, TAB_CHARACTER, "Default"},
+    {"CustomSkill3", "Custom skill 3", 0x0E, -1, -1, TAB_CHARACTER, "Default"},
+    {"CustomSkill4", "Custom skill 4", 0x0F, -1, -1, TAB_CHARACTER, "Default"},
+    {"CustomSkillExtra", "Custom skill extra input", 0x81, -1, -1, TAB_CHARACTER, "Default"},
+    {"CustomSkillChange", "Custom skill palette", 0x08, -1, 0x34, TAB_CHARACTER, "Default"},
+    {"Shake", "Shake while clinging", 0x17, -1, -1, TAB_CHARACTER, "Default"},
+    {"Guard", "Guard / weapon stance", 0x0A, -1, -1, TAB_JOB, "LB"},
+    {"Attract", "Attract", 0x09, -1, -1, TAB_JOB, "Default"},
+    {"LinkingThrow", "Linking throw", 0x19, -1, -1, TAB_JOB, "Default"},
+    {"JobAction1", "Job action 1", 0x04, -1, -1, TAB_JOB, "Default"},
+    {"JobAction2", "Job action 2", 0x05, -1, -1, TAB_JOB, "Default"},
+    {"JobAction3", "Job action 3", 0x18, -1, -1, TAB_JOB, "Default"},
+    {"Roll", "Forward roll", 0x58, -1, -1, TAB_JOB, "Default"},
+    {"ThrowRope", "Throw rope", 0x5A, -1, -1, TAB_JOB, "Default"},
+    {"ElixirChange", "Change elixir", 0x59, -1, -1, TAB_JOB, "Default"},
+    {"LockOn", "Lock-on mode", 0x1B, -1, 0x23, TAB_JOB, "RS"},
+    {"Aim", "Aim", 0x16, -1, -1, TAB_JOB, "Default"},
+    {"Shoot", "Shoot", 0x14, -1, 0x2A, TAB_JOB, "Default"},
+    {"ChangeStance", "Change stance", 0x5C, -1, -1, TAB_JOB, "Default"},
+    {"Reload", "Reload", 0x57, -1, -1, TAB_JOB, "Default"},
+    {"SwitchArrows", "Switch arrows", 0x56, -1, -1, TAB_JOB, "Default"},
+    {"KeenSight", "Keen sight / chant", 0x12, -1, -1, TAB_JOB, "Default"},
+    {"CameraReset", "Camera reset", 0x0B, 0x52, 0x28, TAB_TOOLS, "RS"},
+    {"Chat", "Chat", 0x39, 0x50, 0x38, TAB_TOOLS, "Back"},
+    {"DirectChat", "Direct chat", 0x3A, -1, -1, TAB_TOOLS, "Default"},
+    {"Minimap", "Activate mini-map", 0x69, -1, -1, TAB_TOOLS, "Default"},
+    {"MinimapScale", "Mini-map scale", 0x6A, -1, -1, TAB_TOOLS, "Default"},
+    {"MinimapLock", "Mini-map lock", 0x6B, -1, -1, TAB_TOOLS, "Default"},
+    {"MinimapMarker", "Mini-map marker", 0x6C, -1, -1, TAB_TOOLS, "Default"},
+    {"MapZoomIn", "Map zoom in", 0x7F, -1, -1, TAB_TOOLS, "Default"},
+    {"MapZoomOut", "Map zoom out", 0x80, -1, -1, TAB_TOOLS, "Default"},
+    {"MapCursor", "Map cursor speed", 0x6D, -1, -1, TAB_TOOLS, "Default"},
+    {"MultiShortcut", "Multi shortcut", 0x37, -1, 0x35, TAB_TOOLS, "LT"},
+    {"QuickChat", "Simple communication", 0x38, -1, 0x36, TAB_TOOLS, "RT"},
+    {"Multi1", "Multi shortcut 1", 0x44, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi2", "Multi shortcut 2", 0x45, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi3", "Multi shortcut 3", 0x46, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi4", "Multi shortcut 4", 0x47, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi5", "Multi shortcut 5", 0x48, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi6", "Multi shortcut 6", 0x49, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi7", "Multi shortcut 7", 0x4A, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi8", "Multi shortcut 8", 0x4B, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi9", "Multi shortcut 9", 0x4C, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi10", "Multi shortcut 10", 0x4D, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi11", "Multi shortcut 11", 0x4E, -1, -1, TAB_TOOLS, "Default"},
+    {"Multi12", "Multi shortcut 12", 0x4F, -1, -1, TAB_TOOLS, "Default"},
+    {"Menu", "Game menu", 0x2E, 0x3D, 0x02, TAB_MENU, "Start"},
+    {"ShortcutMap", "Shortcut: Map", 0x36, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutBag", "Shortcut: Item bag", 0x30, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutStatus", "Shortcut: Status", 0x2F, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutQuest", "Shortcut: Quest log", 0x34, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutTutorial", "Shortcut: Tutorial", 0x33, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutParty", "Shortcut: Party", 0x32, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutCommunity", "Shortcut: Community", 0x35, -1, -1, TAB_MENU, "Default"},
+    {"ShortcutConfig", "Shortcut: Game config", 0x31, -1, -1, TAB_MENU, "Default"},
+    {"Confirm", "Confirm", 0x3C, -1, 0x00, TAB_MENU, "A"},
+    {"Cancel", "Cancel", 0x3B, -1, 0x01, TAB_MENU, "B"},
+    {"UiX", "Menu X", 0x3E, -1, -1, TAB_MENU, "X"},
+    {"UiY", "Menu Y", 0x3F, -1, -1, TAB_MENU, "Y"},
+    {"UiLB", "Menu LB", 0x40, -1, -1, TAB_MENU, "LB"},
+    {"UiRB", "Menu RB", 0x41, -1, -1, TAB_MENU, "RB"},
+    {"UiLT", "Menu LT", 0x42, -1, -1, TAB_MENU, "LT"},
+    {"UiRT", "Menu RT", 0x43, -1, -1, TAB_MENU, "RT"},
+    {"ItemMoveUp", "Item move up", 0x22, -1, 0x30, TAB_MENU, "DpadUp"},
+    {"ItemMoveDown", "Item move down", 0x23, -1, 0x31, TAB_MENU, "DpadDown"},
+    {"ItemMoveLeft", "Item move left", 0x24, -1, 0x32, TAB_MENU, "DpadLeft"},
+    {"ItemMoveRight", "Item move right", 0x25, -1, 0x33, TAB_MENU, "DpadRight"}
+};
+
+static const struct {
+    const char *alias;
+    const char *key;
+} k_aliases[] = {
+    {"Grab", "Interact"},
+    {"LightAttack", "NormalSkill1"},
+    {"HeavyAttack", "NormalSkill2"},
+    {"Avoid", "JobAction3"},
+    {"DpadUp", "ItemMoveUp"},
+    {"DpadDown", "ItemMoveDown"},
+    {"DpadLeft", "ItemMoveLeft"},
+    {"DpadRight", "ItemMoveRight"}
 };
 
 static const char *const k_button_keys[PAD_BTN_COUNT] = {
@@ -143,14 +219,36 @@ int pad_action_from_key(const char *key) {
             return i;
         }
     }
+    for (i = 0; i < (int)(sizeof(k_aliases) / sizeof(k_aliases[0])); i++) {
+        if (ieq(key, k_aliases[i].alias)) {
+            return pad_action_from_key(k_aliases[i].key);
+        }
+    }
     return -1;
 }
 
 int pad_action_kb(int action) {
+    return pad_action_kb_at(action, 0);
+}
+
+int pad_action_kb_count(int action) {
+    if (action < 0 || action >= PAD_ACT_COUNT) {
+        return 0;
+    }
+    return k_actions[action].kb2 >= 0 ? 2 : 1;
+}
+
+int pad_action_kb_at(int action, int which) {
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return -1;
     }
-    return k_actions[action].kb;
+    if (which == 0) {
+        return k_actions[action].kb;
+    }
+    if (which == 1) {
+        return k_actions[action].kb2;
+    }
+    return -1;
 }
 
 int pad_action_pad_btn(int action) {
@@ -158,6 +256,68 @@ int pad_action_pad_btn(int action) {
         return -1;
     }
     return k_actions[action].pad_btn;
+}
+
+int pad_action_tab(int action) {
+    if (action < 0 || action >= PAD_ACT_COUNT) {
+        return -1;
+    }
+    return k_actions[action].tab;
+}
+
+int pad_tab_count(void) {
+    return PAD_TAB_COUNT;
+}
+
+const char *pad_tab_label(int tab) {
+    if (tab < 0 || tab >= PAD_TAB_COUNT) {
+        return "";
+    }
+    return k_tab_labels[tab];
+}
+
+int pad_tab_action_count(int tab) {
+    int action;
+    int count = 0;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        if (k_actions[action].tab == tab) {
+            count++;
+        }
+    }
+    return count;
+}
+
+int pad_tab_action(int tab, int row) {
+    int action;
+    int seen = 0;
+    if (tab < 0 || tab >= PAD_TAB_COUNT || row < 0) {
+        return -1;
+    }
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        if (k_actions[action].tab != tab) {
+            continue;
+        }
+        if (seen == row) {
+            return action;
+        }
+        seen++;
+    }
+    return -1;
+}
+
+int pad_tab_row(int action) {
+    int other;
+    int row = 0;
+    int tab = pad_action_tab(action);
+    if (tab < 0) {
+        return -1;
+    }
+    for (other = 0; other < action; other++) {
+        if (k_actions[other].tab == tab) {
+            row++;
+        }
+    }
+    return row;
 }
 
 const char *pad_button_key(int button) {

@@ -7,18 +7,17 @@
 extern "C" {
 #endif
 
-#define PAD_ACT_COUNT 33
+#define PAD_ACT_COUNT 77
+#define PAD_TAB_COUNT 4
 #define PAD_BTN_COUNT 16
 #define PAD_CHORD_ALT 2
 
 enum {
     ACT_JUMP = 0,
     ACT_INTERACT,
-    ACT_CONFIRM,
-    ACT_CANCEL,
-    ACT_GRAB,
-    ACT_LIGHT,
-    ACT_HEAVY,
+    ACT_HOLD_WEAPON,
+    ACT_DASH,
+    ACT_AUTO_RUN,
     ACT_SKILL1,
     ACT_SKILL2,
     ACT_SKILL3,
@@ -27,24 +26,70 @@ enum {
     ACT_CUSTOM2,
     ACT_CUSTOM3,
     ACT_CUSTOM4,
+    ACT_CUSTOM_EXTRA,
     ACT_CUSTOM_CHANGE,
+    ACT_SHAKE,
     ACT_GUARD,
-    ACT_DASH,
-    ACT_CAMRESET,
-    ACT_LOCKON,
-    ACT_SHOOT,
-    ACT_AVOID,
+    ACT_ATTRACT,
+    ACT_LINKING_THROW,
+    ACT_JOB1,
+    ACT_JOB2,
+    ACT_JOB3,
     ACT_ROLL,
-    ACT_MENU,
+    ACT_THROW_ROPE,
+    ACT_ELIXIR,
+    ACT_LOCKON,
+    ACT_AIM,
+    ACT_SHOOT,
+    ACT_STANCE,
+    ACT_RELOAD,
+    ACT_SWITCH_ARROWS,
+    ACT_KEEN_SIGHT,
+    ACT_CAMRESET,
     ACT_CHAT,
+    ACT_DIRECT_CHAT,
+    ACT_MINIMAP,
+    ACT_MINIMAP_SCALE,
+    ACT_MINIMAP_LOCK,
+    ACT_MINIMAP_MARKER,
+    ACT_MAP_ZOOM_IN,
+    ACT_MAP_ZOOM_OUT,
+    ACT_MAP_CURSOR,
     ACT_MULTI,
     ACT_QUICKCHAT,
-    ACT_DPAD_UP,
-    ACT_DPAD_DOWN,
-    ACT_DPAD_LEFT,
-    ACT_DPAD_RIGHT,
-    ACT_MAIN_WEAPON,
-    ACT_SUB_WEAPON
+    ACT_MULTI1,
+    ACT_MULTI2,
+    ACT_MULTI3,
+    ACT_MULTI4,
+    ACT_MULTI5,
+    ACT_MULTI6,
+    ACT_MULTI7,
+    ACT_MULTI8,
+    ACT_MULTI9,
+    ACT_MULTI10,
+    ACT_MULTI11,
+    ACT_MULTI12,
+    ACT_MENU,
+    ACT_SHORTCUT_MAP,
+    ACT_SHORTCUT_BAG,
+    ACT_SHORTCUT_STATUS,
+    ACT_SHORTCUT_QUEST,
+    ACT_SHORTCUT_TUTORIAL,
+    ACT_SHORTCUT_PARTY,
+    ACT_SHORTCUT_COMMUNITY,
+    ACT_SHORTCUT_CONFIG,
+    ACT_CONFIRM,
+    ACT_CANCEL,
+    ACT_UI_X,
+    ACT_UI_Y,
+    ACT_UI_LB,
+    ACT_UI_RB,
+    ACT_UI_LT,
+    ACT_UI_RT,
+    ACT_ITEM_UP,
+    ACT_ITEM_DOWN,
+    ACT_ITEM_LEFT,
+    ACT_ITEM_RIGHT
 };
 
 enum {
@@ -99,7 +144,15 @@ const char *pad_action_key(int action);
 const char *pad_action_label(int action);
 int pad_action_from_key(const char *key);
 int pad_action_kb(int action);
+int pad_action_kb_count(int action);
+int pad_action_kb_at(int action, int which);
 int pad_action_pad_btn(int action);
+int pad_action_tab(int action);
+int pad_tab_count(void);
+const char *pad_tab_label(int tab);
+int pad_tab_action_count(int tab);
+int pad_tab_action(int tab, int row);
+int pad_tab_row(int action);
 const char *pad_button_key(int button);
 const char *pad_button_label(int button);
 int pad_button_from_key(const char *key);

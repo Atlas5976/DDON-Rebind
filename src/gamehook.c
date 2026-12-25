@@ -642,27 +642,33 @@ static int snap_equal(const KeyEntrySnap *left, const KeyEntrySnap *right) {
 static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        int kb = pad_action_kb(action);
-        uint32_t object = 0;
-        KeyEntrySnap live;
-        if (kb < 0 || kb >= KEY_TABLE_LEN || !pad_chord_is_keep(cfg->bind[action].chord[0])) {
+        int which;
+        if (!pad_chord_is_keep(cfg->bind[action].chord[0])) {
             continue;
         }
-        if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
-            continue;
-        }
-        if (!key_read_entry(&g_mem, object, &table->layout, &live)) {
-            continue;
-        }
-        if (!table->wrote[kb]) {
-            if (!snap_equal(&live, &table->original[kb])) {
-                table->original[kb] = live;
+        for (which = 0; which < pad_action_kb_count(action); which++) {
+            int kb = pad_action_kb_at(action, which);
+            uint32_t object = 0;
+            KeyEntrySnap live;
+            if (kb < 0 || kb >= KEY_TABLE_LEN) {
+                continue;
             }
-            continue;
-        }
-        if (!snap_equal(&live, &table->written[kb]) && !snap_equal(&live, &table->original[kb])) {
-            table->original[kb] = live;
-            table->wrote[kb] = 0;
+            if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
+                continue;
+            }
+            if (!key_read_entry(&g_mem, object, &table->layout, &live)) {
+                continue;
+            }
+            if (!table->wrote[kb]) {
+                if (!snap_equal(&live, &table->original[kb])) {
+                    table->original[kb] = live;
+                }
+                continue;
+            }
+            if (!snap_equal(&live, &table->written[kb]) && !snap_equal(&live, &table->original[kb])) {
+                table->original[kb] = live;
+                table->wrote[kb] = 0;
+            }
         }
     }
 }
@@ -670,20 +676,23 @@ static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
 static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        int kb = pad_action_kb(action);
-        uint32_t object = 0;
-        if (kb < 0 || kb >= KEY_TABLE_LEN) {
-            continue;
-        }
-        if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
-            table->wrote[kb] = 0;
-            continue;
-        }
-        if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
-            continue;
-        }
-        if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
-            table->wrote[kb] = 1;
+        int which;
+        for (which = 0; which < pad_action_kb_count(action); which++) {
+            int kb = pad_action_kb_at(action, which);
+            uint32_t object = 0;
+            if (kb < 0 || kb >= KEY_TABLE_LEN) {
+                continue;
+            }
+            if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+                table->wrote[kb] = 0;
+                continue;
+            }
+            if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
+                continue;
+            }
+            if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
+                table->wrote[kb] = 1;
+            }
         }
     }
 }

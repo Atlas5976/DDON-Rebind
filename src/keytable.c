@@ -279,42 +279,45 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
     }
     for (action = 0; action < PAD_ACT_COUNT; action++) {
         const PadBind *bind = &cfg->bind[action];
-        int kb = pad_action_kb(action);
-        uint32_t object = 0;
-        KeyEntrySnap snap;
-        KeyEntrySnap next;
-        if (kb < 0 || kb >= KEY_TABLE_LEN) {
-            continue;
-        }
-        if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
-            return 0;
-        }
-        if (!key_read_entry(mem, object, layout, &snap)) {
-            return 0;
-        }
-        if (pad_chord_is_keep(bind->chord[0])) {
-            if (original && (snap.flag != original[kb].flag || snap.pad != original[kb].pad ||
-                             snap.pad2 != original[kb].pad2)) {
-                if (!write_entry(mem, object, layout, &original[kb])) {
+        int which;
+        for (which = 0; which < pad_action_kb_count(action); which++) {
+            int kb = pad_action_kb_at(action, which);
+            uint32_t object = 0;
+            KeyEntrySnap snap;
+            KeyEntrySnap next;
+            if (kb < 0 || kb >= KEY_TABLE_LEN) {
+                continue;
+            }
+            if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
+                return 0;
+            }
+            if (!key_read_entry(mem, object, layout, &snap)) {
+                return 0;
+            }
+            if (pad_chord_is_keep(bind->chord[0])) {
+                if (original && (snap.flag != original[kb].flag || snap.pad != original[kb].pad ||
+                                 snap.pad2 != original[kb].pad2)) {
+                    if (!write_entry(mem, object, layout, &original[kb])) {
+                        return 0;
+                    }
+                }
+                continue;
+            }
+            next = snap;
+            next.pad = pad_chord_mask(bind->chord[0], masks);
+            next.pad2 = 0;
+            next.flag = (uint16_t)(snap.flag & (uint16_t)~0x7F7Fu);
+            if (bind->chord[0].buttons != 0) {
+                next.flag |= pad_chord_flags(bind->chord[0], masks, 0);
+            }
+            if (bind->chord[1].buttons != 0 && !pad_chord_is_keep(bind->chord[1])) {
+                next.pad2 = pad_chord_mask(bind->chord[1], masks);
+                next.flag |= pad_chord_flags(bind->chord[1], masks, 1);
+            }
+            if (next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) {
+                if (!write_entry(mem, object, layout, &next)) {
                     return 0;
                 }
-            }
-            continue;
-        }
-        next = snap;
-        next.pad = pad_chord_mask(bind->chord[0], masks);
-        next.pad2 = 0;
-        next.flag = (uint16_t)(snap.flag & (uint16_t)~0x7F7Fu);
-        if (bind->chord[0].buttons != 0) {
-            next.flag |= pad_chord_flags(bind->chord[0], masks, 0);
-        }
-        if (bind->chord[1].buttons != 0 && !pad_chord_is_keep(bind->chord[1])) {
-            next.pad2 = pad_chord_mask(bind->chord[1], masks);
-            next.flag |= pad_chord_flags(bind->chord[1], masks, 1);
-        }
-        if (next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) {
-            if (!write_entry(mem, object, layout, &next)) {
-                return 0;
             }
         }
     }

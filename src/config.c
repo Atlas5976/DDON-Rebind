@@ -31,6 +31,8 @@ int pad_config_load(const char *path, PadConfig *cfg) {
     FILE *file;
     char line[256];
     char section[32];
+    unsigned char seen[PAD_ACT_COUNT];
+    int pass;
 
     pad_config_defaults(cfg);
     file = fopen(path, "rb");
@@ -38,40 +40,54 @@ int pad_config_load(const char *path, PadConfig *cfg) {
         return 0;
     }
 
-    section[0] = 0;
-    while (fgets(line, sizeof(line), file)) {
-        char *eq;
-        trim(line);
-        if (line[0] == 0 || line[0] == ';' || line[0] == '#') {
-            continue;
+    memset(seen, 0, sizeof(seen));
+    for (pass = 0; pass < 2; pass++) {
+        if (pass == 1) {
+            rewind(file);
         }
-        if (line[0] == '[') {
-            char *close = strchr(line, ']');
-            if (close) {
-                *close = 0;
-                strncpy(section, line + 1, sizeof(section) - 1);
-                section[sizeof(section) - 1] = 0;
+        section[0] = 0;
+        while (fgets(line, sizeof(line), file)) {
+            char *eq;
+            trim(line);
+            if (line[0] == 0 || line[0] == ';' || line[0] == '#') {
+                continue;
             }
-            continue;
-        }
-        eq = strchr(line, '=');
-        if (!eq) {
-            continue;
-        }
-        *eq = 0;
-        trim(line);
-        trim(eq + 1);
-        if (ieq_section(section, "PadBind")) {
-            if (ieq_section(line, "Enabled")) {
-                cfg->enabled = parse_bool(eq + 1);
-            } else if (ieq_section(line, "TriggerThreshold")) {
-                cfg->trigger_threshold = atoi(eq + 1);
+            if (line[0] == '[') {
+                char *close = strchr(line, ']');
+                if (close) {
+                    *close = 0;
+                    strncpy(section, line + 1, sizeof(section) - 1);
+                    section[sizeof(section) - 1] = 0;
+                }
+                continue;
             }
-        } else if (ieq_section(section, "Bindings")) {
-            int action = pad_action_from_key(line);
-            PadBind bind;
-            if (action >= 0 && pad_bind_parse(eq + 1, &bind)) {
-                cfg->bind[action] = bind;
+            eq = strchr(line, '=');
+            if (!eq) {
+                continue;
+            }
+            *eq = 0;
+            trim(line);
+            trim(eq + 1);
+            if (pass == 0 && ieq_section(section, "PadBind")) {
+                if (ieq_section(line, "Enabled")) {
+                    cfg->enabled = parse_bool(eq + 1);
+                } else if (ieq_section(line, "TriggerThreshold")) {
+                    cfg->trigger_threshold = atoi(eq + 1);
+                }
+            } else if (ieq_section(section, "Bindings")) {
+                int action = pad_action_from_key(line);
+                PadBind bind;
+                int canonical = action >= 0 && ieq_section(line, pad_action_key(action));
+                if (action < 0 || !pad_bind_parse(eq + 1, &bind)) {
+                    continue;
+                }
+                if (pass == 0 && canonical) {
+                    cfg->bind[action] = bind;
+                    seen[action] = 1;
+                } else if (pass == 1 && !canonical && !seen[action]) {
+                    cfg->bind[action] = bind;
+                    seen[action] = 1;
+                }
             }
         }
     }

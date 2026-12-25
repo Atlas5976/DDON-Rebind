@@ -128,7 +128,7 @@ static void refresh_list(void) {
         char bind[96];
         char line[180];
         pad_bind_format(&g_cfg.bind[action], bind, (int)sizeof(bind));
-        wsprintfA(line, "%s    ->    %s", pad_action_label(action), bind);
+        wsprintfA(line, "%s  %s    ->    %s", pad_tab_label(pad_action_tab(action)), pad_action_label(action), bind);
         SendMessageA(g_list, LB_ADDSTRING, 0, (LPARAM)line);
     }
     if (selected < 0) {

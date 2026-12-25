@@ -77,10 +77,13 @@ Bind actions on Linux with the native tool, from the game folder:
 
 1. Press Back and the right stick together, or press Insert.
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
-3. Select an action. Confirm starts a 5 second listen for the controller the game is using.
-4. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Grab item is now LT`.
-5. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
-6. Cancel closes the menu.
+3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, and Menus.
+4. Select an action. Confirm starts a 5 second listen for the controller the game is using.
+5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Interact / Grab is now LT`.
+6. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
+7. Cancel closes the menu.
+
+Grab shares the Interact action, and the menu writes both the field slot and the grab-item slot. Activate mini-map and Mini-map scale are on the Tools tab. Menu shortcuts are on the Menus tab. To open the map with Back, select **Shortcut: Map** and bind Back. The same tab can bind the item bag, status, quest log, and the other menu shortcuts.
 
 ## Bind actions
 
@@ -107,6 +110,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, and writes into a fabricated action table. `make windows` writes the Windows install files to `dist/`. `make linux` builds the native binder and the Wine launch helper.
+`make test` checks chord parsing, the A jump-and-confirm layout, grab and mini-map writes, and the menu-shortcut slots in a fabricated action table. `make windows` writes the Windows install files to `dist/`. `make linux` builds the native binder and the Wine launch helper.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

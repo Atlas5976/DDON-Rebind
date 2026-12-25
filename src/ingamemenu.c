@@ -14,9 +14,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define MENU_ROWS 12
-#define PANEL_W 560
-#define PANEL_H 520
+#define MENU_ROWS 11
+#define PANEL_W 760
+#define PANEL_H 560
+#define MENU_HELP "LB/RB switch tabs. Confirm binds. X sets None. Y sets Default. Cancel closes."
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
 typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
@@ -36,6 +37,7 @@ typedef struct MenuView {
     int listening;
     int selected;
     int scroll;
+    int tab;
     int pad_connected;
     uint32_t remain_ms;
     uint16_t held;
@@ -51,6 +53,7 @@ static char g_log_path[MAX_PATH];
 static MenuView g_view;
 static int g_selected;
 static int g_scroll;
+static int g_tab;
 static int g_list_open;
 static int g_focused;
 static int g_listening_action = -1;
@@ -180,6 +183,7 @@ static void refresh_view_locked(const PadConfig *cfg, const char *status) {
     g_view.listening = g_listening_action >= 0;
     g_view.selected = g_selected;
     g_view.scroll = g_scroll;
+    g_view.tab = g_tab;
     g_view.held = g_capture.held;
     g_view.remain_ms = pad_capture_remaining_ms(&g_capture, GetTickCount());
     if (status) {
@@ -193,13 +197,35 @@ static void refresh_view_locked(const PadConfig *cfg, const char *status) {
     InterlockedExchange(&g_capture_input, g_list_open ? 1 : 0);
 }
 
+static int tab_rows(void) {
+    return pad_tab_action_count(g_tab);
+}
+
 static void ensure_selection_visible(void) {
-    if (g_selected < g_scroll) {
-        g_scroll = g_selected;
+    int row = pad_tab_row(g_selected);
+    if (row < 0) {
+        row = 0;
     }
-    if (g_selected >= g_scroll + MENU_ROWS) {
-        g_scroll = g_selected - MENU_ROWS + 1;
+    if (row < g_scroll) {
+        g_scroll = row;
     }
+    if (row >= g_scroll + MENU_ROWS) {
+        g_scroll = row - MENU_ROWS + 1;
+    }
+}
+
+static void select_tab(int tab) {
+    int count;
+    if (tab < 0) {
+        tab = pad_tab_count() - 1;
+    }
+    if (tab >= pad_tab_count()) {
+        tab = 0;
+    }
+    g_tab = tab;
+    count = tab_rows();
+    g_selected = count > 0 ? pad_tab_action(g_tab, 0) : 0;
+    g_scroll = 0;
 }
 
 static void finish_listen(const char *status) {
@@ -211,11 +237,12 @@ static void finish_listen(const char *status) {
 static void open_action_list(const PadConfig *cfg) {
     g_list_open = 1;
     g_focused = 1;
-    g_selected = 0;
+    g_tab = 0;
+    g_selected = pad_tab_action(0, 0);
     g_scroll = 0;
     g_have_prev = 0;
     g_listening_action = -1;
-    refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Default. Cancel closes.");
+    refresh_view_locked(cfg, MENU_HELP);
 }
 
 static void close_action_list(const PadConfig *cfg) {
@@ -239,6 +266,12 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     int clear_was;
     int keep_now;
     int keep_was;
+    int tab_left_now;
+    int tab_left_was;
+    int tab_right_now;
+    int tab_right_was;
+    int rows;
+    int row;
     char status[160];
     int escape_now = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
     int escape_pressed = escape_now && !g_escape_was;
@@ -311,6 +344,16 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     clear_was = (g_prev.buttons & XINPUT_GAMEPAD_X) != 0;
     keep_now = (pad->buttons & XINPUT_GAMEPAD_Y) != 0;
     keep_was = (g_prev.buttons & XINPUT_GAMEPAD_Y) != 0;
+    tab_left_now = (pad->buttons & (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_DPAD_LEFT)) != 0;
+    tab_left_was = (g_prev.buttons & (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_DPAD_LEFT)) != 0;
+    tab_right_now = (pad->buttons & (XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0;
+    tab_right_was = (g_prev.buttons & (XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0;
+    rows = tab_rows();
+    row = pad_tab_row(g_selected);
+    if (row < 0) {
+        row = 0;
+        g_selected = pad_tab_action(g_tab, 0);
+    }
 
     if (cancel_now && !cancel_was) {
         close_action_list(cfg);
@@ -330,12 +373,19 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         g_prev = *pad;
         return;
     }
-    if ((up_now || down_now) && now - g_repeat_tick >= 160) {
+    if ((tab_left_now && !tab_left_was) || (tab_right_now && !tab_right_was)) {
+        select_tab(tab_right_now && !tab_right_was ? g_tab + 1 : g_tab - 1);
+        refresh_view_locked(cfg, MENU_HELP);
+        g_prev = *pad;
+        return;
+    }
+    if ((up_now || down_now) && now - g_repeat_tick >= 160 && rows > 0) {
         if (up_now) {
-            g_selected = g_selected > 0 ? g_selected - 1 : PAD_ACT_COUNT - 1;
+            row = row > 0 ? row - 1 : rows - 1;
         } else {
-            g_selected = g_selected + 1 < PAD_ACT_COUNT ? g_selected + 1 : 0;
+            row = row + 1 < rows ? row + 1 : 0;
         }
+        g_selected = pad_tab_action(g_tab, row);
         ensure_selection_visible();
         g_repeat_tick = now;
     }
@@ -350,9 +400,8 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         return;
     }
 
-    if (g_view.status[0] == 0 ||
-        strcmp(g_view.status, "Confirm binds. X sets None. Y sets Default. Cancel closes.") == 0) {
-        refresh_view_locked(cfg, "Confirm binds. X sets None. Y sets Default. Cancel closes.");
+    if (g_view.status[0] == 0 || strcmp(g_view.status, MENU_HELP) == 0) {
+        refresh_view_locked(cfg, MENU_HELP);
     } else {
         refresh_view_locked(cfg, g_view.status);
     }
@@ -441,30 +490,44 @@ static void draw_panel(IDirect3DDevice9 *device) {
     SetBkMode(memory, TRANSPARENT);
     {
         fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, PANEL_H, 18, 16, 14, 230);
-        fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, 78, 28, 24, 20, 245);
+        fill_rect((unsigned char *)bits, PANEL_W * 4, 0, 0, PANEL_W, 108, 28, 24, 20, 245);
         SetTextColor(memory, RGB(236, 214, 164));
         rect.left = 18;
-        rect.top = 10;
+        rect.top = 8;
         rect.right = PANEL_W - 18;
-        rect.bottom = 36;
+        rect.bottom = 32;
         DrawTextA(memory, "Controller Actions", -1, &rect, DT_LEFT | DT_SINGLELINE);
-        rect.top = 38;
-        rect.bottom = 68;
+        rect.top = 32;
+        rect.bottom = 54;
         DrawTextA(memory, "Back + Right Stick, or Insert", -1, &rect, DT_LEFT | DT_SINGLELINE);
+        {
+            int tab;
+            int tab_x = 18;
+            for (tab = 0; tab < pad_tab_count(); tab++) {
+                const char *label = pad_tab_label(tab);
+                int width = (int)strlen(label) * 11 + 22;
+                if (tab == view.tab) {
+                    fill_rect((unsigned char *)bits, PANEL_W * 4, tab_x, 62, width, 32, 62, 52, 32, 255);
+                }
+                SetTextColor(memory, tab == view.tab ? RGB(255, 236, 190) : RGB(196, 186, 160));
+                TextOutA(memory, tab_x + 10, 68, label, (int)strlen(label));
+                tab_x += width + 8;
+            }
+        }
 
         for (row = 0; row < MENU_ROWS; row++) {
-            int action = view.scroll + row;
+            int action = pad_tab_action(view.tab, view.scroll + row);
             char line[96];
-            if (action >= PAD_ACT_COUNT) {
+            if (action < 0) {
                 break;
             }
             if (action == view.selected) {
-                fill_rect((unsigned char *)bits, PANEL_W * 4, 12, 88 + row * 28, PANEL_W - 24, 26, 48, 42, 28, 255);
+                fill_rect((unsigned char *)bits, PANEL_W * 4, 12, 116 + row * 32, PANEL_W - 24, 28, 48, 42, 28, 255);
             }
             snprintf(line, sizeof(line), "%s", pad_action_label(action));
             SetTextColor(memory, action == view.selected ? RGB(255, 236, 190) : RGB(220, 214, 200));
-            TextOutA(memory, 24, 90 + row * 28, line, (int)strlen(line));
-            TextOutA(memory, 300, 90 + row * 28, view.binds[action], (int)strlen(view.binds[action]));
+            TextOutA(memory, 24, 118 + row * 32, line, (int)strlen(line));
+            TextOutA(memory, 460, 118 + row * 32, view.binds[action], (int)strlen(view.binds[action]));
         }
 
         SetTextColor(memory, RGB(196, 186, 160));
