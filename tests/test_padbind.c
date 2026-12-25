@@ -392,6 +392,8 @@ int main(void) {
         uintptr_t owner = 0;
         uintptr_t player = 0;
         uintptr_t info = 0;
+        uint32_t job_off = 0;
+        int index;
         expect(bytes != NULL, "job scan fixture");
         if (bytes) {
             fake.bytes = bytes;
@@ -420,6 +422,9 @@ int main(void) {
             put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x18000);
             bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 0xFF;
             put_u32(bytes, 0x14200 + 32, 0x14000);
+            for (index = 0; index < 10; index++) {
+                put_u32(bytes, 0x14200 + 128 + index * JOB_INFO_STRIDE, 0x10100);
+            }
             put_u32(bytes, 0x18000 + 64, 0x11000);
             mem.read = fake_read;
             mem.in_image = fake_in_image;
@@ -435,13 +440,20 @@ int main(void) {
                    "job scan finds the owner pointer at the end of the player object");
             put_u32(bytes, 0x18000 + 64, 0x14200);
             put_u32(bytes, 0x18000 + 68, 0x14040);
+            put_u32(bytes, 0x14100, 0x10000);
+            bytes[0x14100 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
+            put_u32(bytes, 0x14100 + JOB_CONTEXT_OWNER_OFF, 0x17100);
+            bytes[0x14100 + JOB_CONTEXT_JOB_OFF] = 4;
+            put_u32(bytes, 0x17100, 0x10000);
+            put_u32(bytes, 0x17100 + 64, 0x14100);
             expect(jobscan_manager_player(&mem, 0x12000, &player) && player == 0x14000,
                    "job scan finds the local player from the context manager");
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 0,
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 0 &&
+                       job_off == JOB_CONTEXT_JOB_OFF,
                    "job scan waits while the login vocation is unset");
             bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 10;
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 10,
-                   "job scan ignores a decoy object whose job byte is Priest");
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 10,
+                   "job scan ignores a linked Priest decoy that is not the player info");
             expect(jobscan_logged_in_job(&mem, info, owner, &job) && job == 10,
                    "job scan publishes the vocation after login");
             bytes[0x14200 + JOB_CONTEXT_JOB_OFF] = 5;
@@ -452,15 +464,29 @@ int main(void) {
             put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0x17000);
             put_u32(bytes, 0x17000 + 64, 0x14200);
             fake.size = 0x14000 + 14992;
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 5,
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 5,
                    "job scan reads the vocation when the player context ends before 15008 bytes");
             fake.size = 0x1C000;
+            put_u32(bytes, 0x14100 + JOB_CONTEXT_OWNER_OFF, 0);
+            put_u32(bytes, 0x17100 + 64, 0);
             put_u32(bytes, 0x14200 + JOB_CONTEXT_OWNER_OFF, 0);
             put_u32(bytes, 0x17000 + 64, 0);
-            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job) && info == 0x14200 && job == 5,
-                   "job scan reads the vocation before the owner pointer is linked");
-            expect(jobscan_read_info_job(&mem, info, &job) && job == 5,
+            put_u32(bytes, 0x14300, 0x10000);
+            bytes[0x14300 + JOB_CONTEXT_ID_OFF] = JOB_PLAYER_INFO_ID;
+            bytes[0x14300 + JOB_CONTEXT_JOB_OFF] = 4;
+            expect(!jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off),
+                   "job scan rejects an unlinked Priest object");
+            put_u32(bytes, 0x14200 + 24, 0x17000);
+            bytes[0x14200 + 28] = 11;
+            put_u32(bytes, 0x17000 + 64, 0x14200);
+            expect(jobscan_find_player_info(&mem, player, &info, &owner, &job, &job_off) && info == 0x14200 && job == 11 &&
+                       job_off == 28,
+                   "job scan reads the vocation from the byte after the owner pointer");
+            expect(jobscan_read_info_job(&mem, info, job_off, &job) && job == 11,
                    "job scan rereads the live vocation from the player info");
+            bytes[0x14200 + 28] = 10;
+            expect(jobscan_read_info_job(&mem, info, job_off, &job) && job == 10,
+                   "job scan notices a later vocation change");
             free(bytes);
         }
     }

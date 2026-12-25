@@ -81,6 +81,7 @@ static uintptr_t g_job_manager;
 static uintptr_t g_job_player;
 static uintptr_t g_job_info;
 static uintptr_t g_job_owner;
+static uint32_t g_job_off;
 static uintptr_t g_job_scan_addr;
 static uintptr_t g_job_image_addr;
 static int g_job_phase;
@@ -878,6 +879,7 @@ static void clear_job_cache(void) {
     g_job_player = 0;
     g_job_info = 0;
     g_job_owner = 0;
+    g_job_off = 0;
     publish_job(0);
     g_logged_job = 0;
 }
@@ -886,12 +888,9 @@ static int refresh_logged_in_job(void) {
     uintptr_t player = 0;
     uintptr_t info = 0;
     uintptr_t owner = 0;
+    uint32_t job_off = 0;
     int job = 0;
-    if (g_job_info && jobscan_read_info_job(&g_job_mem, g_job_info, &job)) {
-        if (g_job_player && jobscan_find_player_info(&g_job_mem, g_job_player, &info, &owner, &job)) {
-            g_job_info = info;
-            g_job_owner = owner;
-        }
+    if (g_job_info && g_job_off && jobscan_read_info_job(&g_job_mem, g_job_info, g_job_off, &job)) {
         if (job != g_job) {
             g_logged_job = 0;
         }
@@ -901,11 +900,12 @@ static int refresh_logged_in_job(void) {
     if (g_job_manager && jobscan_manager_player(&g_job_mem, g_job_manager, &player)) {
         g_job_player = player;
     }
-    if (!g_job_player || !jobscan_find_player_info(&g_job_mem, g_job_player, &info, &owner, &job)) {
+    if (!g_job_player || !jobscan_find_player_info(&g_job_mem, g_job_player, &info, &owner, &job, &job_off)) {
         return 0;
     }
     g_job_info = info;
     g_job_owner = owner;
+    g_job_off = job_off;
     if (job != g_job) {
         g_logged_job = 0;
     }
@@ -916,14 +916,16 @@ static int refresh_logged_in_job(void) {
 static int accept_player_context(uintptr_t player) {
     uintptr_t info = 0;
     uintptr_t owner = 0;
+    uint32_t job_off = 0;
     int job = 0;
-    if (!player || !jobscan_find_player_info(&g_job_mem, player, &info, &owner, &job)) {
+    if (!player || !jobscan_find_player_info(&g_job_mem, player, &info, &owner, &job, &job_off)) {
         return 0;
     }
     g_job_player_hits++;
     g_job_player = player;
     g_job_info = info;
     g_job_owner = owner;
+    g_job_off = job_off;
     publish_job(job);
     return 1;
 }
@@ -1174,7 +1176,7 @@ void gamehook_tick(void) {
         scan_current_job();
         if (g_job && !g_logged_job) {
             char job_line[96];
-            snprintf(job_line, sizeof(job_line), "found vocation id %d", g_job);
+            snprintf(job_line, sizeof(job_line), "found vocation id %d joboff=%u", g_job, g_job_off);
             log_line(job_line);
             g_logged_job = 1;
         }
