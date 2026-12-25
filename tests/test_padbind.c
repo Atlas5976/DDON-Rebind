@@ -112,9 +112,16 @@ int main(void) {
             }
         }
         expect(hints_ok, "every action has a tooltip");
-        expect(strcmp(pad_action_label(ACT_GUARD), "Job action 1") == 0 &&
+        expect(strcmp(pad_action_label(ACT_GUARD), "Job action 1/Left Palette") == 0 &&
+                   strcmp(pad_action_label(ACT_ATTRACT), "Job action 2/Right Palette") == 0 &&
                    strcmp(pad_action_label(ACT_KEEN_SIGHT), "Job action 16") == 0,
                "job tab rows use generic job action names");
+        expect(strncmp(pad_action_hint(ACT_GUARD), "Hold this to show the left custom-skill palette.\n", 49) == 0 &&
+                   strncmp(pad_action_hint(ACT_ATTRACT), "Hold this to show the right custom-skill palette.\n", 50) == 0,
+               "palette modifiers stay at the top of the shared job action tooltips");
+        expect(cfg.bind[ACT_GUARD].chord[0].buttons == pad_button_bit(BTN_LB) &&
+                   cfg.bind[ACT_ATTRACT].chord[0].buttons == pad_button_bit(BTN_RB),
+               "left and right palette modifiers default to LB and RB");
         expect(strstr(pad_action_hint(ACT_GUARD), "Fighter: Guard") != NULL &&
                    strstr(pad_action_hint(ACT_GUARD), "Seeker: Rope Stance") != NULL &&
                    strstr(pad_action_hint(ACT_GUARD), "Hunter:") == NULL,
