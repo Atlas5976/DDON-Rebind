@@ -40,7 +40,111 @@ static const char *const k_tab_labels[PAD_TAB_COUNT] = {
     "Character",
     "Job",
     "Tools",
-    "Menus"
+    "Menus",
+    "Options"
+};
+
+static int g_vocation;
+
+static const char *const k_vocation_names[PAD_JOB_COUNT + 1] = {
+    "",
+    "Fighter",
+    "Seeker",
+    "Hunter",
+    "Priest",
+    "Shield Sage",
+    "Sorcerer",
+    "Warrior",
+    "Element Archer",
+    "Alchemist",
+    "Spirit Lancer",
+    "High Scepter"
+};
+
+static const char *const k_vocation_sections[PAD_JOB_COUNT + 1] = {
+    "",
+    "Job.Fighter",
+    "Job.Seeker",
+    "Job.Hunter",
+    "Job.Priest",
+    "Job.ShieldSage",
+    "Job.Sorcerer",
+    "Job.Warrior",
+    "Job.ElementArcher",
+    "Job.Alchemist",
+    "Job.SpiritLancer",
+    "Job.HighScepter"
+};
+
+/* Key-config slots 0x04, 0x05, and 0x18. An empty name means that vocation has no action there. */
+static const char *const k_job_action_labels[PAD_JOB_COUNT + 1][3] = {
+    {"", "", ""},
+    {"", "", ""},
+    {"", "", ""},
+    {"", "", ""},
+    {"Holy Aura", "Field Shift", ""},
+    {"Force Enchantment", "Force Burst", ""},
+    {"", "", "Back Move"},
+    {"", "", "Brace"},
+    {"", "", ""},
+    {"Elixir", "", "Alchemical Fuga"},
+    {"Heal Boost", "", "Scar Move"},
+    {"Back Leap", "", ""}
+};
+
+static const char *const k_job_action_hints[PAD_JOB_COUNT + 1][3] = {
+    {"", "", ""},
+    {"", "", ""},
+    {"", "", ""},
+    {"", "", ""},
+    {"Releases a holy aura around you, and a second press cancels it.",
+     "Transfers your active magick aura to an ally.",
+     ""},
+    {"Spends one force bar to enchant nearby allies with the selected element.",
+     "Fires a ball of the selected element and spends one force bar.",
+     ""},
+    {"", "", "Dodges quickly backward."},
+    {"", "", "Braces against an enemy attack and builds the revenge gauge."},
+    {"", "", ""},
+    {"Unleashes the elixir you have ready.",
+     "",
+     "Propels you backward with an alchemical burst that can explode on contact."},
+    {"Starts Heal Boost, or cancels the boost that is already running.",
+     "",
+     "Ducks out of an enemy attack and can build the spirit gauge."},
+    {"Leaps away from a nearby enemy and spends one magick gauge.", "", ""}
+};
+
+static const char *const k_option_labels[PAD_OPTION_COUNT] = {
+    "Current vocation",
+    "Job profiles",
+    "Fighter profile",
+    "Seeker profile",
+    "Hunter profile",
+    "Priest profile",
+    "Shield Sage profile",
+    "Sorcerer profile",
+    "Warrior profile",
+    "Element Archer profile",
+    "Alchemist profile",
+    "Spirit Lancer profile",
+    "High Scepter profile"
+};
+
+static const char *const k_option_hints[PAD_OPTION_COUNT] = {
+    "Shows the vocation the game is using right now.",
+    "Turns job profiles on or off, and a vocation change then loads that vocation's saved bindings.",
+    "Creates a Fighter binding profile, and X removes it.",
+    "Creates a Seeker binding profile, and X removes it.",
+    "Creates a Hunter binding profile, and X removes it.",
+    "Creates a Priest binding profile, and X removes it.",
+    "Creates a Shield Sage binding profile, and X removes it.",
+    "Creates a Sorcerer binding profile, and X removes it.",
+    "Creates a Warrior binding profile, and X removes it.",
+    "Creates an Element Archer binding profile, and X removes it.",
+    "Creates an Alchemist binding profile, and X removes it.",
+    "Creates a Spirit Lancer binding profile, and X removes it.",
+    "Creates a High Scepter binding profile, and X removes it."
 };
 
 /* Indices follow the PC client's key-custom table. Interact writes the touch
@@ -185,8 +289,14 @@ const char *pad_action_key(int action) {
 }
 
 const char *pad_action_label(int action) {
+    int slot;
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return "";
+    }
+    slot = action - ACT_JOB1;
+    if (slot >= 0 && slot < 3 && g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT &&
+        k_job_action_labels[g_vocation][slot][0]) {
+        return k_job_action_labels[g_vocation][slot];
     }
     return k_actions[action].label;
 }
@@ -249,10 +359,94 @@ const char *pad_action_hint(int action) {
         "Moves the selected item to the left.",
         "Moves the selected item to the right."
     };
+    int slot;
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return "";
     }
+    slot = action - ACT_JOB1;
+    if (slot >= 0 && slot < 3 && g_vocation >= 1 && g_vocation <= PAD_JOB_COUNT) {
+        if (k_job_action_hints[g_vocation][slot][0]) {
+            return k_job_action_hints[g_vocation][slot];
+        }
+        return "Your current vocation has no action on this row.";
+    }
     return hints[action];
+}
+
+void pad_set_vocation(int job) {
+    if (job < 1 || job > PAD_JOB_COUNT) {
+        g_vocation = 0;
+        return;
+    }
+    g_vocation = job;
+}
+
+int pad_vocation(void) {
+    return g_vocation;
+}
+
+const char *pad_vocation_name(int job) {
+    if (job < 1 || job > PAD_JOB_COUNT) {
+        return "";
+    }
+    return k_vocation_names[job];
+}
+
+const char *pad_vocation_section(int job) {
+    if (job < 1 || job > PAD_JOB_COUNT) {
+        return "";
+    }
+    return k_vocation_sections[job];
+}
+
+int pad_vocation_from_section(const char *section) {
+    int job;
+    if (!section) {
+        return 0;
+    }
+    for (job = 1; job <= PAD_JOB_COUNT; job++) {
+        if (ieq(section, k_vocation_sections[job])) {
+            return job;
+        }
+    }
+    return 0;
+}
+
+int pad_action_available(int action) {
+    int slot = action - ACT_JOB1;
+    if (slot < 0 || slot >= 3 || g_vocation < 1 || g_vocation > PAD_JOB_COUNT) {
+        return 1;
+    }
+    return k_job_action_labels[g_vocation][slot][0] != 0;
+}
+
+int pad_tab_is_options(int tab) {
+    return tab == PAD_TAB_OPTIONS;
+}
+
+int pad_option_count(void) {
+    return PAD_OPTION_COUNT;
+}
+
+const char *pad_option_label(int row) {
+    if (row < 0 || row >= PAD_OPTION_COUNT) {
+        return "";
+    }
+    return k_option_labels[row];
+}
+
+const char *pad_option_hint(int row) {
+    if (row < 0 || row >= PAD_OPTION_COUNT) {
+        return "";
+    }
+    return k_option_hints[row];
+}
+
+int pad_option_job(int row) {
+    if (row < 2 || row >= PAD_OPTION_COUNT) {
+        return 0;
+    }
+    return row - 1;
 }
 
 int pad_action_from_key(const char *key) {

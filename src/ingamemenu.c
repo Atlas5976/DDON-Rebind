@@ -22,6 +22,7 @@
 #define ROW_TOP 116
 #define ROW_STEP 32
 #define MENU_HELP "LB/RB switch tabs. Confirm binds. X sets None. Y sets Default. Cancel closes."
+#define OPTIONS_HELP "LB/RB switch tabs. Confirm changes the option. X removes a profile. Cancel closes."
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
 typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
@@ -203,11 +204,21 @@ static void refresh_view_locked(const PadConfig *cfg, const char *status) {
 }
 
 static int tab_rows(void) {
+    if (pad_tab_is_options(g_tab)) {
+        return pad_option_count();
+    }
     return pad_tab_action_count(g_tab);
 }
 
+static int selected_row(void) {
+    if (pad_tab_is_options(g_tab)) {
+        return g_selected;
+    }
+    return pad_tab_row(g_selected);
+}
+
 static void ensure_selection_visible(void) {
-    int row = pad_tab_row(g_selected);
+    int row = selected_row();
     if (row < 0) {
         row = 0;
     }
@@ -229,7 +240,11 @@ static void select_tab(int tab) {
     }
     g_tab = tab;
     count = tab_rows();
-    g_selected = count > 0 ? pad_tab_action(g_tab, 0) : 0;
+    if (pad_tab_is_options(g_tab)) {
+        g_selected = 0;
+    } else {
+        g_selected = count > 0 ? pad_tab_action(g_tab, 0) : 0;
+    }
     g_scroll = 0;
 }
 
@@ -354,10 +369,10 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     tab_right_now = (pad->buttons & (XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0;
     tab_right_was = (g_prev.buttons & (XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0;
     rows = tab_rows();
-    row = pad_tab_row(g_selected);
+    row = selected_row();
     if (row < 0) {
         row = 0;
-        g_selected = pad_tab_action(g_tab, 0);
+        g_selected = pad_tab_is_options(g_tab) ? 0 : pad_tab_action(g_tab, 0);
     }
 
     if (cancel_now && !cancel_was) {
@@ -365,9 +380,28 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         g_prev = *pad;
         return;
     }
-    if ((clear_now && !clear_was && !keep_now) || (keep_now && !keep_was && !clear_now)) {
+    if (pad_tab_is_options(g_tab)) {
+        if (clear_now && !clear_was && !keep_now) {
+            int job = pad_option_job(g_selected);
+            if (job > 0 && pad_runtime_delete_job_profile(job)) {
+                snprintf(status, sizeof(status), "%s profile removed.", pad_vocation_name(job));
+            } else if (job > 0) {
+                snprintf(status, sizeof(status), "%s is using the shared bindings.", pad_vocation_name(job));
+            } else {
+                snprintf(status, sizeof(status), "X removes a vocation profile.");
+            }
+            refresh_view_locked(pad_runtime_config(), status);
+            g_prev = *pad;
+            return;
+        }
+    } else if ((clear_now && !clear_was && !keep_now) || (keep_now && !keep_was && !clear_now)) {
         PadChord chord;
         const char *name = clear_now ? "None" : "Default";
+        if (!pad_action_available(g_selected)) {
+            refresh_view_locked(cfg, "Your current vocation has no action on this row.");
+            g_prev = *pad;
+            return;
+        }
         chord.buttons = clear_now ? 0 : PAD_CHORD_KEEP;
         if (pad_runtime_bind_action(g_selected, chord)) {
             snprintf(status, sizeof(status), "%s is now %s.", pad_action_label(g_selected), name);
@@ -380,7 +414,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     }
     if ((tab_left_now && !tab_left_was) || (tab_right_now && !tab_right_was)) {
         select_tab(tab_right_now && !tab_right_was ? g_tab + 1 : g_tab - 1);
-        refresh_view_locked(cfg, MENU_HELP);
+        refresh_view_locked(cfg, pad_tab_is_options(g_tab) ? OPTIONS_HELP : MENU_HELP);
         g_prev = *pad;
         return;
     }
@@ -390,7 +424,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         } else {
             row = row + 1 < rows ? row + 1 : 0;
         }
-        g_selected = pad_tab_action(g_tab, row);
+        g_selected = pad_tab_is_options(g_tab) ? row : pad_tab_action(g_tab, row);
         ensure_selection_visible();
         g_repeat_tick = now;
     }
@@ -398,6 +432,33 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         g_repeat_tick = 0;
     }
     if (confirm_now && !confirm_was) {
+        if (pad_tab_is_options(g_tab)) {
+            int job = pad_option_job(g_selected);
+            if (g_selected == 0) {
+                int current = pad_runtime_job();
+                snprintf(status, sizeof(status), "Current vocation: %s.",
+                         current ? pad_vocation_name(current) : "not detected yet");
+            } else if (g_selected == 1) {
+                int enabled = !pad_runtime_profiles_enabled();
+                if (pad_runtime_set_profiles_enabled(enabled)) {
+                    snprintf(status, sizeof(status), "Job profiles are %s.", enabled ? "on" : "off");
+                } else {
+                    snprintf(status, sizeof(status), "Could not save the job profile setting.");
+                }
+            } else if (job > 0 && pad_runtime_create_job_profile(job)) {
+                snprintf(status, sizeof(status), "%s profile created.", pad_vocation_name(job));
+            } else {
+                snprintf(status, sizeof(status), "Could not save that vocation profile.");
+            }
+            refresh_view_locked(pad_runtime_config(), status);
+            g_prev = *pad;
+            return;
+        }
+        if (!pad_action_available(g_selected)) {
+            refresh_view_locked(cfg, "Your current vocation has no action on this row.");
+            g_prev = *pad;
+            return;
+        }
         g_listening_action = g_selected;
         pad_capture_start(&g_capture, cfg->trigger_threshold);
         refresh_view_locked(cfg, "Release the controller, then press the new binding.");
@@ -405,8 +466,8 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         return;
     }
 
-    if (g_view.status[0] == 0 || strcmp(g_view.status, MENU_HELP) == 0) {
-        refresh_view_locked(cfg, MENU_HELP);
+    if (g_view.status[0] == 0 || strcmp(g_view.status, MENU_HELP) == 0 || strcmp(g_view.status, OPTIONS_HELP) == 0) {
+        refresh_view_locked(cfg, pad_tab_is_options(g_tab) ? OPTIONS_HELP : MENU_HELP);
     } else {
         refresh_view_locked(cfg, g_view.status);
     }
@@ -441,9 +502,14 @@ static int hovered_action(const MenuView *view, float panel_left, float panel_to
         mouse_y = cursor.y - (int)panel_top;
         if (mouse_x >= 0 && mouse_x < PANEL_W && mouse_y >= 0 && mouse_y < PANEL_H) {
             for (row = 0; row < MENU_ROWS; row++) {
-                int action = pad_tab_action(view->tab, view->scroll + row);
+                int action = pad_tab_is_options(view->tab) ? view->scroll + row
+                                                           : pad_tab_action(view->tab, view->scroll + row);
                 int top = ROW_TOP + row * ROW_STEP;
-                if (action < 0) {
+                if (pad_tab_is_options(view->tab)) {
+                    if (action >= pad_option_count()) {
+                        break;
+                    }
+                } else if (action < 0) {
                     break;
                 }
                 if (mouse_x >= 12 && mouse_x < PANEL_W - 12 && mouse_y >= top && mouse_y < top + 28) {
@@ -483,7 +549,7 @@ static void draw_quad(IDirect3DDevice9 *device, IDirect3DTexture9 *texture, floa
     IDirect3DDevice9_DrawPrimitiveUP(device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
 }
 
-static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left, float panel_top, int row,
+static void draw_tooltip(IDirect3DDevice9 *device, int action, int options, float panel_left, float panel_top, int row,
                          const D3DVIEWPORT9 *viewport) {
     HDC screen;
     HDC memory;
@@ -498,10 +564,17 @@ static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left,
     float tip_left;
     float tip_top;
     const char *hint;
+    const char *title;
     if (action < 0 || !viewport) {
         return;
     }
-    hint = pad_action_hint(action);
+    if (options) {
+        title = pad_option_label(action);
+        hint = pad_option_hint(action);
+    } else {
+        title = pad_action_label(action);
+        hint = pad_action_hint(action);
+    }
     if (!hint[0]) {
         return;
     }
@@ -551,7 +624,7 @@ static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left,
     rect.top = 8;
     rect.right = TOOLTIP_W - 12;
     rect.bottom = 30;
-    DrawTextA(memory, pad_action_label(action), -1, &rect, DT_LEFT | DT_SINGLELINE);
+    DrawTextA(memory, title, -1, &rect, DT_LEFT | DT_SINGLELINE);
     SetTextColor(memory, RGB(220, 214, 200));
     rect.top = 32;
     rect.bottom = TOOLTIP_H - 8;
@@ -673,7 +746,16 @@ static void draw_panel(IDirect3DDevice9 *device) {
         DrawTextA(memory, "Controller Actions", -1, &rect, DT_LEFT | DT_SINGLELINE);
         rect.top = 32;
         rect.bottom = 54;
-        DrawTextA(memory, "Back + Right Stick, or Insert", -1, &rect, DT_LEFT | DT_SINGLELINE);
+        {
+            char subtitle[96];
+            int job = pad_vocation();
+            if (job > 0) {
+                snprintf(subtitle, sizeof(subtitle), "Back + Right Stick, or Insert    %s", pad_vocation_name(job));
+            } else {
+                snprintf(subtitle, sizeof(subtitle), "Back + Right Stick, or Insert");
+            }
+            DrawTextA(memory, subtitle, -1, &rect, DT_LEFT | DT_SINGLELINE);
+        }
         {
             int tab;
             int tab_x = 18;
@@ -690,19 +772,48 @@ static void draw_panel(IDirect3DDevice9 *device) {
         }
 
         for (row = 0; row < MENU_ROWS; row++) {
-            int action = pad_tab_action(view.tab, view.scroll + row);
             char line[96];
-            if (action < 0) {
-                break;
+            char value[48];
+            int selected;
+            int available = 1;
+            if (pad_tab_is_options(view.tab)) {
+                int option = view.scroll + row;
+                int job;
+                if (option >= pad_option_count()) {
+                    break;
+                }
+                selected = option == view.selected;
+                if (option == 0) {
+                    job = pad_vocation();
+                    snprintf(value, sizeof(value), "%s", job > 0 ? pad_vocation_name(job) : "Not detected");
+                } else if (option == 1) {
+                    snprintf(value, sizeof(value), "%s", pad_runtime_profiles_enabled() ? "On" : "Off");
+                } else {
+                    job = pad_option_job(option);
+                    snprintf(value, sizeof(value), "%s", pad_runtime_job_profile_exists(job) ? "Created" : "Shared");
+                }
+                snprintf(line, sizeof(line), "%s", pad_option_label(option));
+            } else {
+                int action = pad_tab_action(view.tab, view.scroll + row);
+                if (action < 0) {
+                    break;
+                }
+                selected = action == view.selected;
+                available = pad_action_available(action);
+                snprintf(line, sizeof(line), "%s", pad_action_label(action));
+                snprintf(value, sizeof(value), "%s", view.binds[action]);
             }
-            if (action == view.selected) {
+            if (selected) {
                 fill_rect((unsigned char *)bits, PANEL_W * 4, 12, ROW_TOP + row * ROW_STEP, PANEL_W - 24, 28, 48, 42, 28,
                           255);
             }
-            snprintf(line, sizeof(line), "%s", pad_action_label(action));
-            SetTextColor(memory, action == view.selected ? RGB(255, 236, 190) : RGB(220, 214, 200));
+            if (!available) {
+                SetTextColor(memory, RGB(128, 124, 116));
+            } else {
+                SetTextColor(memory, selected ? RGB(255, 236, 190) : RGB(220, 214, 200));
+            }
             TextOutA(memory, 24, 118 + row * 32, line, (int)strlen(line));
-            TextOutA(memory, 460, 118 + row * 32, view.binds[action], (int)strlen(view.binds[action]));
+            TextOutA(memory, 460, 118 + row * 32, value, (int)strlen(value));
         }
 
         SetTextColor(memory, RGB(196, 186, 160));
@@ -758,7 +869,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
             left = 16.0f;
         }
         hover = hovered_action(&view, left, top);
-        hover_row = hover >= 0 ? pad_tab_row(hover) - view.scroll : 0;
+        hover_row = hover >= 0 ? (pad_tab_is_options(view.tab) ? hover : pad_tab_row(hover)) - view.scroll : 0;
         if (hover_row < 0) {
             hover_row = 0;
         }
@@ -803,7 +914,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
             IDirect3DDevice9_SetRenderState(device, D3DRS_CULLMODE, D3DCULL_NONE);
             IDirect3DDevice9_SetRenderState(device, D3DRS_LIGHTING, FALSE);
             draw_quad(device, g_texture, left, top, (float)PANEL_W, (float)PANEL_H);
-            draw_tooltip(device, hover, left, top, hover_row, &viewport);
+            draw_tooltip(device, hover, pad_tab_is_options(view.tab), left, top, hover_row, &viewport);
             if (state) {
                 IDirect3DStateBlock9_Apply(state);
                 IDirect3DStateBlock9_Release(state);

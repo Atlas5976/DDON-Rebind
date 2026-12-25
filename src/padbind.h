@@ -8,7 +8,10 @@ extern "C" {
 #endif
 
 #define PAD_ACT_COUNT 55
-#define PAD_TAB_COUNT 4
+#define PAD_TAB_COUNT 5
+#define PAD_TAB_OPTIONS 4
+#define PAD_JOB_COUNT 11
+#define PAD_OPTION_COUNT 13
 #define PAD_BTN_COUNT 16
 #define PAD_CHORD_ALT 2
 
@@ -121,6 +124,17 @@ void pad_config_game_layout(PadConfig *cfg);
 const char *pad_action_key(int action);
 const char *pad_action_label(int action);
 const char *pad_action_hint(int action);
+void pad_set_vocation(int job);
+int pad_vocation(void);
+const char *pad_vocation_name(int job);
+const char *pad_vocation_section(int job);
+int pad_vocation_from_section(const char *section);
+int pad_action_available(int action);
+int pad_tab_is_options(int tab);
+int pad_option_count(void);
+const char *pad_option_label(int row);
+const char *pad_option_hint(int row);
+int pad_option_job(int row);
 int pad_action_from_key(const char *key);
 int pad_action_kb(int action);
 int pad_action_kb_count(int action);
