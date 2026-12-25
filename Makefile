@@ -7,8 +7,8 @@ CFLAGS := -O2 -Wall -Wextra -std=c11
 MINGW_CFLAGS := -O2 -Wall -Wextra -std=c11 -DWINVER=0x0601 -D_WIN32_WINNT=0x0601
 MINGW_LDFLAGS := -static-libgcc -Wl,--kill-at
 
-CORE := src/padbind.c src/config.c src/keytable.c src/capture.c
-HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c
+CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c
+HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c src/inputhook.c
 
 .PHONY: all test windows linux clean
 
@@ -17,7 +17,7 @@ all: test windows linux
 test: $(BUILD)/test_padbind
 	$(BUILD)/test_padbind
 
-$(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h src/keytable.h src/capture.h
+$(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h src/keytable.h src/capture.h src/inputsplit.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_padbind.c $(CORE)
 

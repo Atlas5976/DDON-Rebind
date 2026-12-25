@@ -43,11 +43,14 @@ static const char *const k_tab_labels[PAD_TAB_COUNT] = {
     "Menus"
 };
 
-/* Indices follow the PC client's key-custom table. Interact also writes the
- * separate grab-item slot, and a few field actions share a controller slot. */
+/* Indices follow the PC client's key-custom table. Interact writes the touch
+ * slot. Grab has no key-custom slot of its own: the client copies touch into
+ * the lift bit, and the input hook serves the second touch query from Grab.
+ * Grab also writes the lift prompt slot. */
 static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"Jump", "Jump", 0x01, -1, 0x1B, TAB_CHARACTER, "A"},
-    {"Interact", "Interact / Grab", 0x02, 0x7E, 0x20, TAB_CHARACTER, "B"},
+    {"Interact", "Interact", 0x02, -1, 0x20, TAB_CHARACTER, "B"},
+    {"Grab", "Grab", -1, -1, 0x24, TAB_CHARACTER, "B"},
     {"HoldWeapon", "Hold weapon", 0x03, -1, -1, TAB_CHARACTER, "Default"},
     {"Dash", "Dash", 0x21, 0x51, 0x27, TAB_CHARACTER, "LS"},
     {"AutoRun", "Auto-run", 0x20, -1, -1, TAB_CHARACTER, "Default"},
@@ -80,13 +83,10 @@ static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"KeenSight", "Keen sight / chant", 0x12, -1, -1, TAB_JOB, "Default"},
     {"CameraReset", "Camera reset", 0x0B, 0x52, 0x28, TAB_TOOLS, "RS"},
     {"Chat", "Chat", 0x39, 0x50, 0x38, TAB_TOOLS, "Back"},
-    {"DirectChat", "Direct chat", 0x3A, -1, -1, TAB_TOOLS, "Default"},
     {"Minimap", "Activate mini-map", 0x69, -1, -1, TAB_TOOLS, "Default"},
     {"MinimapScale", "Mini-map scale", 0x6A, -1, -1, TAB_TOOLS, "Default"},
     {"MinimapLock", "Mini-map lock", 0x6B, -1, -1, TAB_TOOLS, "Default"},
     {"MinimapMarker", "Mini-map marker", 0x6C, -1, -1, TAB_TOOLS, "Default"},
-    {"MapZoomIn", "Map zoom in", 0x7F, -1, -1, TAB_TOOLS, "Default"},
-    {"MapZoomOut", "Map zoom out", 0x80, -1, -1, TAB_TOOLS, "Default"},
     {"MapCursor", "Map cursor speed", 0x6D, -1, -1, TAB_TOOLS, "Default"},
     {"MultiShortcut", "Multi shortcut", 0x37, -1, 0x35, TAB_TOOLS, "LT"},
     {"QuickChat", "Simple communication", 0x38, -1, 0x36, TAB_TOOLS, "RT"},
@@ -103,14 +103,6 @@ static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"Multi11", "Multi shortcut 11", 0x4E, -1, -1, TAB_TOOLS, "Default"},
     {"Multi12", "Multi shortcut 12", 0x4F, -1, -1, TAB_TOOLS, "Default"},
     {"Menu", "Game menu", 0x2E, 0x3D, 0x02, TAB_MENU, "Start"},
-    {"ShortcutMap", "Shortcut: Map", 0x36, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutBag", "Shortcut: Item bag", 0x30, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutStatus", "Shortcut: Status", 0x2F, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutQuest", "Shortcut: Quest log", 0x34, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutTutorial", "Shortcut: Tutorial", 0x33, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutParty", "Shortcut: Party", 0x32, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutCommunity", "Shortcut: Community", 0x35, -1, -1, TAB_MENU, "Default"},
-    {"ShortcutConfig", "Shortcut: Game config", 0x31, -1, -1, TAB_MENU, "Default"},
     {"Confirm", "Confirm", 0x3C, -1, 0x00, TAB_MENU, "A"},
     {"Cancel", "Cancel", 0x3B, -1, 0x01, TAB_MENU, "B"},
     {"UiX", "Menu X", 0x3E, -1, -1, TAB_MENU, "X"},
@@ -129,7 +121,6 @@ static const struct {
     const char *alias;
     const char *key;
 } k_aliases[] = {
-    {"Grab", "Interact"},
     {"LightAttack", "NormalSkill1"},
     {"HeavyAttack", "NormalSkill2"},
     {"Avoid", "JobAction3"},
@@ -232,7 +223,7 @@ int pad_action_kb(int action) {
 }
 
 int pad_action_kb_count(int action) {
-    if (action < 0 || action >= PAD_ACT_COUNT) {
+    if (action < 0 || action >= PAD_ACT_COUNT || k_actions[action].kb < 0) {
         return 0;
     }
     return k_actions[action].kb2 >= 0 ? 2 : 1;

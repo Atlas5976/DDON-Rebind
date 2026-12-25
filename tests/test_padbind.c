@@ -1,5 +1,6 @@
 #include "../src/capture.h"
 #include "../src/config.h"
+#include "../src/inputsplit.h"
 #include "../src/keytable.h"
 #include "../src/padbind.h"
 
@@ -77,13 +78,17 @@ int main(void) {
     expect(cfg.bind[ACT_CONFIRM].chord[0].buttons == pad_button_bit(BTN_A), "confirm defaults to A");
     expect(cfg.bind[ACT_CANCEL].chord[0].buttons == pad_button_bit(BTN_B), "cancel defaults to B");
     expect(pad_chord_is_keep(cfg.bind[ACT_CUSTOM1].chord[0]), "custom skills start on the game default");
-    expect(pad_action_kb(ACT_INTERACT) == 0x02 && pad_action_kb_at(ACT_INTERACT, 1) == 0x7E,
-           "interact writes the field action and the grab-item slot");
+    expect(pad_action_kb(ACT_INTERACT) == 0x02 && pad_action_kb_count(ACT_INTERACT) == 1,
+           "interact writes the field touch slot");
+    expect(pad_action_kb_count(ACT_GRAB) == 0 && pad_action_pad_btn(ACT_GRAB) == 0x24,
+           "grab writes the lift prompt and no key-custom slot");
     expect(pad_action_kb(ACT_MINIMAP) == 0x69 && pad_action_kb(ACT_MINIMAP_SCALE) == 0x6A,
            "mini-map actions use the client mini-map slots");
-    expect(pad_action_kb(ACT_SHORTCUT_MAP) == 0x36, "map shortcut uses the client map slot");
-    expect(pad_action_from_key("Grab") == ACT_INTERACT, "older Grab entries load as Interact / Grab");
-    expect(strcmp(pad_tab_label(pad_action_tab(ACT_SHORTCUT_MAP)), "Menus") == 0, "map shortcut is on the Menus tab");
+    expect(pad_action_from_key("Grab") == ACT_GRAB, "Grab stays its own action");
+    expect(pad_action_from_key("DirectChat") < 0 && pad_action_from_key("ShortcutMap") < 0 &&
+               pad_action_from_key("MapZoomIn") < 0,
+           "menu rows the controller cannot use are gone");
+    expect(strcmp(pad_tab_label(pad_action_tab(ACT_CHAT)), "Tools") == 0, "chat stays on the Tools tab");
     expect(pad_tab_action_count(0) + pad_tab_action_count(1) + pad_tab_action_count(2) + pad_tab_action_count(3) ==
                PAD_ACT_COUNT,
            "every action belongs to one tab");
@@ -231,21 +236,20 @@ int main(void) {
         g_write_count = 0;
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can be rebound to LT");
         expect(get_u32(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 16) == 0x0400, "interact uses the LT mask");
-        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x0400, "grab item uses the LT mask");
-        expect((get_u16(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 12) & 0x0001) != 0, "grab stays enabled on LT");
+        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x2000, "interact does not rewrite the grab-item slot");
+        expect((get_u16(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 12) & 0x0001) != 0, "interact stays enabled on LT");
         expect((get_u16(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 12) & 0x0008) == 0,
-               "LT alone is the grab button, not a modifier");
+               "LT alone is the interact button, not a modifier");
         expect(g_write_count >= 3 && g_write_addrs[0] == OBJS + 0x02 * KEY_OBJECT_SIZE + 16 &&
                    g_write_addrs[1] == OBJS + 0x02 * KEY_OBJECT_SIZE + 20 &&
                    g_write_addrs[2] == OBJS + 0x02 * KEY_OBJECT_SIZE + 12,
-               "grab writes the LT mask before the valid bit");
+               "interact writes the LT mask before the valid bit");
         cfg.bind[ACT_INTERACT].chord[0].buttons = PAD_CHORD_DEFAULT;
-        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can return to the game default");
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "interact can return to the game default");
         expect(get_u32(fake.bytes, OBJS + 0x02 * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores interact to B");
-        expect(get_u32(fake.bytes, OBJS + 0x7E * KEY_OBJECT_SIZE + 16) == 0x2000, "default restores grab item to B");
-        cfg.bind[ACT_SHORTCUT_MAP].chord[0].buttons = pad_button_bit(BTN_BACK);
-        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "map shortcut can be bound to Back");
-        expect(get_u32(fake.bytes, OBJS + 0x36 * KEY_OBJECT_SIZE + 16) == 0x0020, "map shortcut uses the Back mask");
+        cfg.bind[ACT_CHAT].chord[0].buttons = 0;
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "chat can be unbound");
+        expect(get_u32(fake.bytes, OBJS + 0x39 * KEY_OBJECT_SIZE + 16) == 0, "unbound chat clears the chat slot");
         cfg.bind[ACT_MINIMAP].chord[0].buttons = pad_button_bit(BTN_LT);
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "mini-map can be rebound to LT");
         expect(get_u32(fake.bytes, OBJS + 0x69 * KEY_OBJECT_SIZE + 16) == 0x0400, "mini-map uses the LT mask");
@@ -264,12 +268,33 @@ int main(void) {
             setting[0x09] = 0x4000;
             setting[0x08] = 0x0100;
             setting[0x02] = 0x0010;
+            setting[0x0A] = 0x8000;
+            setting[0x20] = 0x2000;
+            setting[0x24] = 0x2000;
             memcpy(original_setting, setting, sizeof(setting));
             expect(pad_setting_matches(setting, &masks), "pad setting table matches learned masks");
+            cfg.bind[ACT_GRAB].chord[0].buttons = pad_button_bit(BTN_LT);
+            cfg.bind[ACT_INTERACT].chord[0].buttons = pad_button_bit(BTN_B);
             pad_setting_apply(setting, &masks, &cfg, original_setting);
             expect(setting[0x1B] == 0x1000, "stage jump stays on A");
             expect(setting[0x00] == 0x1000, "menu confirm moves to A");
             expect(setting[0x01] == 0x2000, "menu cancel moves to B");
+            expect(setting[0x20] == 0x2000, "interact prompt stays on B");
+            expect(setting[0x24] == 0x0400, "grab prompt moves to LT");
+        }
+
+        {
+            PadState now;
+            PadState before;
+            PadBind grab;
+            memset(&now, 0, sizeof(now));
+            memset(&before, 0, sizeof(before));
+            pad_bind_parse("LT", &grab);
+            now.lt = 200;
+            expect(pad_bind_query(&grab, PAD_GET_TRG, &now, &before, 30), "grab trigger fires when LT goes down");
+            before = now;
+            expect(!pad_bind_query(&grab, PAD_GET_TRG, &now, &before, 30), "held LT is not a new grab trigger");
+            expect(pad_bind_query(&grab, PAD_GET_ON, &now, &before, 30), "held LT keeps grab held");
         }
 
         free(fake.bytes);

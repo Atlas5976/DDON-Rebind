@@ -182,14 +182,18 @@ int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
         }
         assign_mask(masks, k_learn[i].button, snap.pad);
     }
-    /* If confirm already shares jump's button, learn B from interact. */
-    if (masks->button[BTN_B] == 0 || masks->button[BTN_B] == masks->button[BTN_A]) {
+    /* If confirm already shares jump's button, or B landed on another face
+     * button, learn B from interact. */
+    if (masks->button[BTN_B] == 0 || masks->button[BTN_B] == masks->button[BTN_A] ||
+        (masks->button[BTN_Y] && masks->button[BTN_B] == masks->button[BTN_Y]) ||
+        (masks->button[BTN_X] && masks->button[BTN_B] == masks->button[BTN_X])) {
         uint32_t object = 0;
         KeyEntrySnap snap;
         masks->button[BTN_B] = 0;
         if (read_u32(mem, pointers + 0x02u * 4u, &object) && object &&
             key_read_entry(mem, object, layout, &snap) && (snap.flag & 1u) &&
-            snap.pad != masks->button[BTN_A]) {
+            snap.pad != masks->button[BTN_A] && snap.pad != masks->button[BTN_Y] &&
+            snap.pad != masks->button[BTN_X]) {
             assign_mask(masks, BTN_B, snap.pad);
         }
     }
@@ -200,7 +204,9 @@ int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
         }
     }
     masks->ready = learned >= 6 && masks->button[BTN_A] && masks->button[BTN_B] &&
-                   masks->button[BTN_A] != masks->button[BTN_B];
+                   masks->button[BTN_A] != masks->button[BTN_B] &&
+                   (!masks->button[BTN_Y] || masks->button[BTN_Y] != masks->button[BTN_B]) &&
+                   (!masks->button[BTN_X] || masks->button[BTN_X] != masks->button[BTN_B]);
     return masks->ready;
 }
 
@@ -359,6 +365,18 @@ int pad_setting_matches(const uint32_t *setting, const KeyMasks *masks) {
         return 0;
     }
     if (masks->button[BTN_START] && setting[0x02] != masks->button[BTN_START]) {
+        return 0;
+    }
+    if (masks->button[BTN_Y] && setting[0x0A] != masks->button[BTN_Y]) {
+        return 0;
+    }
+    /* Shipped touch and lift share one button. A table that disagrees is not
+     * the live pad-setting block. */
+    if (setting[0x20] && setting[0x24] && setting[0x20] != setting[0x24]) {
+        return 0;
+    }
+    if (masks->button[BTN_B] && setting[0x20] && setting[0x20] != masks->button[BTN_B] &&
+        setting[0x20] != masks->button[BTN_A]) {
         return 0;
     }
     return 1;

@@ -15,6 +15,9 @@ static char g_log_path[MAX_PATH];
 static CRITICAL_SECTION g_lock;
 static int g_ready;
 static volatile LONG g_init_state;
+static PadState g_pad_now;
+static PadState g_pad_before;
+static int g_pad_seen;
 
 static void config_path(void) {
     char module_path[MAX_PATH];
@@ -128,9 +131,31 @@ int pad_runtime_bind_action(int action, PadChord chord) {
     return 1;
 }
 
+static void remember_pad(const XINPUT_STATE *state, int visible) {
+    PadState next;
+    memset(&next, 0, sizeof(next));
+    if (state && visible) {
+        next.buttons = state->Gamepad.wButtons;
+        next.lt = state->Gamepad.bLeftTrigger;
+        next.rt = state->Gamepad.bRightTrigger;
+        next.lx = state->Gamepad.sThumbLX;
+        next.ly = state->Gamepad.sThumbLY;
+        next.rx = state->Gamepad.sThumbRX;
+        next.ry = state->Gamepad.sThumbRY;
+    }
+    if (!g_pad_seen || next.buttons != g_pad_now.buttons || next.lt != g_pad_now.lt || next.rt != g_pad_now.rt) {
+        g_pad_before = g_pad_now;
+        g_pad_now = next;
+        g_pad_seen = 1;
+    }
+}
+
 void pad_runtime_apply_state(XINPUT_STATE *state) {
+    int visible;
     pad_runtime_config();
-    if (!state || !ingamemenu_captures_input()) {
+    visible = state && !ingamemenu_captures_input();
+    remember_pad(state, visible);
+    if (!state || visible) {
         return;
     }
     state->Gamepad.wButtons = 0;
@@ -140,6 +165,20 @@ void pad_runtime_apply_state(XINPUT_STATE *state) {
     state->Gamepad.sThumbLY = 0;
     state->Gamepad.sThumbRX = 0;
     state->Gamepad.sThumbRY = 0;
+}
+
+int pad_runtime_game_pad(PadState *now, PadState *before, int *threshold) {
+    const PadConfig *cfg;
+    if (!now || !before || !g_pad_seen) {
+        return 0;
+    }
+    *now = g_pad_now;
+    *before = g_pad_before;
+    cfg = pad_runtime_config();
+    if (threshold) {
+        *threshold = cfg ? cfg->trigger_threshold : 30;
+    }
+    return 1;
 }
 
 int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke) {

@@ -1,5 +1,6 @@
 #include "gamehook.h"
 
+#include "inputhook.h"
 #include "keytable.h"
 
 #include <windows.h>
@@ -60,7 +61,13 @@ static uintptr_t g_pad_addr;
 static int g_logged_pad_scan;
 static int g_logged_pads;
 static int g_scan_done;
+static int g_tables_at_pass;
 static int g_logged_reject;
+static int g_pad_done;
+static int g_pads_at_pass;
+static int g_logged_interact;
+static KeyEntrySnap g_touch_original;
+static int g_touch_original_ready;
 static uintptr_t g_game_base;
 static uintptr_t g_game_end;
 
@@ -490,7 +497,10 @@ static void finish_scan_pass(void) {
     }
     g_scan_addr = 0x10000;
     if (g_masks_ready) {
-        g_scan_done = 1;
+        if (g_table_count == g_tables_at_pass) {
+            g_scan_done = 1;
+        }
+        g_tables_at_pass = g_table_count;
     }
     if (g_table_count == 0) {
         if (!g_logged_scan || g_scan_length_hits != g_logged_hits || g_scan_best_matches != g_logged_matches) {
@@ -582,7 +592,7 @@ static void scan_pad_tables(void) {
     uintptr_t limit = scan_limit();
     DWORD started = GetTickCount();
     size_t bytes = PAD_SETTING_COUNT * sizeof(uint32_t);
-    if (!g_masks_ready || g_pad_count > 0) {
+    if (!g_masks_ready || g_pad_done || g_pad_count >= MAX_PAD_TABLES) {
         return;
     }
     if (!g_pad_addr) {
@@ -592,16 +602,24 @@ static void scan_pad_tables(void) {
         log_line("scanning pad setting tables");
         g_logged_pad_scan = 1;
     }
-    while (g_pad_count == 0 && GetTickCount() - started < SCAN_BUDGET_MS) {
+    while (!g_pad_done && g_pad_count < MAX_PAD_TABLES && GetTickCount() - started < SCAN_BUDGET_MS) {
         MEMORY_BASIC_INFORMATION info;
         uintptr_t base;
         uintptr_t end;
         uintptr_t cursor;
         if (g_pad_addr >= limit || !VirtualQuery((void *)g_pad_addr, &info, sizeof(info))) {
+            if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
+                g_pad_done = 1;
+            }
+            g_pads_at_pass = g_pad_count;
             g_pad_addr = 0x10000;
             return;
         }
         if (!region_span(&info, &base, &end)) {
+            if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
+                g_pad_done = 1;
+            }
+            g_pads_at_pass = g_pad_count;
             g_pad_addr = 0x10000;
             return;
         }
@@ -628,6 +646,10 @@ static void scan_pad_tables(void) {
             }
         }
         if (end <= g_pad_addr) {
+            if (g_pad_count > 0 && g_pad_count == g_pads_at_pass) {
+                g_pad_done = 1;
+            }
+            g_pads_at_pass = g_pad_count;
             g_pad_addr = 0x10000;
             return;
         }
@@ -779,6 +801,9 @@ static void discover(void) {
                 continue;
             }
             g_masks_ready = 1;
+            g_touch_original = g_tables[i].original[0x02];
+            g_touch_original_ready = 1;
+            g_tables_at_pass = g_table_count;
             snprintf(line, sizeof(line),
                      "learned masks A=%08lX B=%08lX X=%08lX Y=%08lX LB=%08lX LT=%08lX LB flag=%04X tables=%d",
                      (unsigned long)g_masks.button[BTN_A], (unsigned long)g_masks.button[BTN_B],
@@ -786,7 +811,6 @@ static void discover(void) {
                      (unsigned long)g_masks.button[BTN_LB], (unsigned long)g_masks.button[BTN_LT],
                      g_masks.modifier_flag[BTN_LB], g_table_count);
             log_line(line);
-            g_scan_done = 1;
             break;
         }
         if (!g_masks_ready && !g_logged_learn) {
@@ -812,15 +836,26 @@ void gamehook_tick(void) {
             log_line("action bindings applied");
             g_logged_ready = 1;
         }
-        if (g_pad_count == 0) {
+        if (!g_pad_done) {
             scan_pad_tables();
         }
-        if (g_pad_count > 0 && !g_logged_pads) {
+        if (g_pad_done && !g_logged_pads) {
             snprintf(line, sizeof(line), "found %d pad setting tables", g_pad_count);
             log_line(line);
             g_logged_pads = 1;
         }
         apply_all(&cfg);
+        if (!g_logged_interact && g_table_count > 0) {
+            uint32_t object = 0;
+            KeyEntrySnap live;
+            if (safe_copy(g_tables[0].pointers + 0x02u * 4u, &object, sizeof(object)) && object &&
+                key_read_entry(&g_mem, object, &g_tables[0].layout, &live)) {
+                snprintf(line, sizeof(line), "interact live mask=%08lX flag=%04X tables=%d",
+                         (unsigned long)live.pad, live.flag, g_table_count);
+                log_line(line);
+                g_logged_interact = 1;
+            }
+        }
     } else {
         char line[220];
         if (g_scan_lines < 8 &&
@@ -842,6 +877,9 @@ void gamehook_tick(void) {
         }
     }
     LeaveCriticalSection(&g_lock);
+    if (g_masks_ready) {
+        inputhook_poll();
+    }
 }
 
 static DWORD WINAPI worker(LPVOID param) {
@@ -892,6 +930,34 @@ void gamehook_start(const char *log_path) {
             log_line("could not start the action-table worker");
         }
     }
+}
+
+int gamehook_copy_config(PadConfig *cfg) {
+    if (!g_lock_ready || !cfg) {
+        return 0;
+    }
+    EnterCriticalSection(&g_lock);
+    *cfg = g_cfg;
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
+int gamehook_copy_masks(KeyMasks *masks) {
+    if (!g_lock_ready || !masks || !g_masks_ready) {
+        return 0;
+    }
+    EnterCriticalSection(&g_lock);
+    *masks = g_masks;
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
+int gamehook_touch_original(KeyEntrySnap *snap) {
+    if (!snap || !g_touch_original_ready) {
+        return 0;
+    }
+    *snap = g_touch_original;
+    return 1;
 }
 
 void gamehook_stop(void) {
