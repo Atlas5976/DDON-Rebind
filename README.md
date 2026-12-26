@@ -60,17 +60,19 @@ Use either the proxy DLL or the ASI plugin.
 
 The game client is still the Windows `DDO.exe`. On Linux it runs under Wine or Proton. The addon DLL loads inside that process, and `ddo-padbind` is a native Linux program that edits the same `ddo_padbind.ini`.
 
-Wine and Proton often keep their own `xinput1_3.dll` and skip a DLL sitting in the game folder. Start the client with the native override:
+Wine and Proton use their own `version.dll` and `xinput1_3.dll` and skip the copies in the game folder unless told otherwise. Without an override, neither edition loads, and neither does Revival's `revival.dll`. Set the override wherever the Revival launcher is started, because the launcher passes its environment on to `DDO.exe`:
 
 ```bash
-WINEDLLOVERRIDES="xinput1_3=n,b" wine DDO.exe
+WINEDLLOVERRIDES="version,xinput1_3=n,b" wine DDO_Launcher.exe
 ```
 
-For Steam or Proton, put this in the launch options:
+For Steam or Proton, put this in the launcher's launch options:
 
 ```bash
-WINEDLLOVERRIDES="xinput1_3=n,b" %command%
+WINEDLLOVERRIDES="version,xinput1_3=n,b" %command%
 ```
+
+Instead of an environment variable, you can add the override to the Wine prefix once: run `winecfg` in the prefix (`protontricks <appid> winecfg` for Steam), and on the Libraries tab add `version` and `xinput1_3` set to "Native then Builtin". When the addon loads, `ddo_padbind.log` appears next to `DDO.exe`.
 
 Build the native binder with `make linux`, then bind actions on Linux from the game folder:
 
