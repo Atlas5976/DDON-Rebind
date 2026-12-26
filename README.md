@@ -8,9 +8,9 @@ The shipped layout binds **A** to both Jump and Confirm. Cancel moves to B so me
 
 ## Editions
 
-This repository is moving to a full in-game edition: a **Button Config** entry under System Config > Input that opens a native menu built on the game's Key Config screen, installed as a Revival launcher mod. The current addon stays available as the **lite** edition. It draws its own controller menu over the game and installs by copying files next to `DDO.exe`. `dist/DDOPadBind-lite.zip` holds the lite install files, and `dist/lite/` holds the same files unpacked.
+The **full** edition is `dist/DDOPadBind.zip`, a Revival launcher mod; `dist/full/` holds the same files unpacked. It adds a **Button Config** row with a **Customize** button under Calibration in System Config > Input. Customize opens the game's own Key Config window in controller mode, with one row per action, a tab per action group, and a vocation dropdown for per-vocation bindings.
 
-The full edition is `dist/DDOPadBind.zip`, a Revival launcher mod; `dist/full/` holds the same files unpacked. So far it adds the **Button Config** row with a **Customize** button under Calibration in System Config > Input, on the title screen and in game. Customize currently opens the lite controller menu. The native screen with one row per action, tabs, and per-vocation bindings comes next.
+The **lite** edition draws its own controller menu over the game and installs by copying files next to `DDO.exe`. `dist/DDOPadBind-lite.zip` holds the lite install files, and `dist/lite/` holds the same files unpacked.
 
 ## Install the full edition
 
@@ -22,7 +22,20 @@ The launcher only lets a mod replace files the client already ships, so the full
 
 The launcher's client check compares `version.dll` with Revival's copy at each start, downloads Revival's copy again (4.6 KB), and then reapplies the mod before the game runs.
 
-The full edition finds the option window code by byte pattern when the game starts. It adds the row to the loaded option table using the game's own allocator, and leaves the Input tab untouched if any pattern is missing. `ddo_padbind.log` reports `button config: option window hooked` once the hooks are in, and `button config row: added` the first time System Config opens.
+The full edition finds the option window and Key Config code by byte pattern when the game starts. It adds the row to the loaded option table using the game's own allocator, and leaves the Input tab untouched if any pattern is missing. `ddo_padbind.log` reports `button config: Key Config window hooked` and `button config: option window hooked` once the hooks are in, and `button config row: added` the first time System Config opens. If the Key Config hooks do not match a client build, Customize opens the lite controller menu instead and the log says so.
+
+## Button Config (full edition)
+
+1. Open System Config > Input and press **Customize** beside Button Config. The Key Config window opens titled Button Config, and the log shows `button config: window open`.
+2. The category list holds Character, Job, Tools, Menus, and Options. Each row shows the action, then its current controller binding as the game's button icons. An action still on the game's own binding shows the button the client uses for it.
+3. The dropdown where Key Config sorts its list now picks a vocation. **All Vocations** edits the shared bindings. Pick a vocation to give it its own bindings: changes made there apply only while you play that vocation, and every row you have not changed in that view keeps the shared binding. In a vocation view, the Job tab lists only the actions that vocation has, under its own names, such as Shield Lock and Force Burst for Shield Sage. In All Vocations, each job row names every vocation that uses it, the way the client's Key Config does.
+4. Select a row and confirm, then press the controller button to bind. For a combination such as `LB+X`, hold the first button and press the second. Esc cancels, and Delete or Backspace clears the binding. With no input for 5 seconds the row keeps its old binding.
+5. Options rows switch between On and Off when you confirm them.
+6. **Default Buttons** resets the current tab: in All Vocations it restores the shipped bindings, and in a vocation view it drops that vocation's changes. **Blank Buttons** unbinds every row in the tab. **Undo** reverts the last change in the tab. The row sub-menu resets just that row.
+
+Every change saves to `ddo_padbind.ini` right away and applies in game. The addon follows the vocation through the client's input manager and logs `vocation is now Shield Sage` on each change. Vocation bindings live in `[Bindings.<Vocation>]` sections such as `[Bindings.ShieldSage]`, and hold only the actions you changed for that vocation.
+
+The client's Key Config row still opens the keyboard Key Config as before.
 
 ## What you get (lite)
 
@@ -134,7 +147,7 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. It also covers the option window patterns, the generated hook stubs, and adding the Button Config row to a fabricated option table. `make windows` writes the Windows install files to `dist/lite/`, including `DDOPadBind.exe`. `make lite` packs them into `dist/DDOPadBind-lite.zip`. `make full` builds the full edition into `dist/full/` and packs the launcher mod `dist/DDOPadBind.zip`. `make linux` builds the native binder.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. It also covers the option window patterns, the generated hook stubs, adding the Button Config row to a fabricated option table, the Key Config hook patterns against the client's own bytes, and per-vocation bindings and their ini sections. `make windows` writes the Windows install files to `dist/lite/`, including `DDOPadBind.exe`. `make lite` packs them into `dist/DDOPadBind-lite.zip`. `make full` builds the full edition into `dist/full/` and packs the launcher mod `dist/DDOPadBind.zip`. `make linux` builds the native binder.
 
 `tools/mtformats/` reads and writes the game's ARC, XFS (`.tmo` and other tables), and GMD formats for research. `research/option-menu.md` records the option window layout and code findings. Game files and anything extracted from them stay out of the repository.
 

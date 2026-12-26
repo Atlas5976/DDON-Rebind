@@ -50,12 +50,34 @@ Revival appended messages 374–380 (`OPTION_MSG_RV_*`) and a "Custom" category 
 | --- | --- | --- |
 | `0xf43192` after the option text loads | `SIG_OPTION_LOAD`, filtered by the pushed `ui\option_res_win` path (51 windows share the shape) | Calls the addon with the window, which adds row `0x5000` after Calibration (214) in caption 211 of category and tab 206, and records the option text resource |
 | `0xf46b95` button caption switch | `SIG_OPTION_LABEL` | Row `0x5000` shows message 343 "Customize" |
-| `0xf4111f` button press switch | `SIG_OPTION_PRESS` | Row `0x5000` opens the addon's menu, then continues the slot loop at `0xf411e1` |
-| `0xb797a0` message lookup | `SIG_GUI_MESSAGE` | Installed when the option window first loads. Index `0x5000` on the option text returns "Button Config"; everything else chains to Revival's target |
+| `0xf4111f` button press switch | `SIG_OPTION_PRESS` | Row `0x5000` marks the next Key Config window as Button Config and jumps into the Key Config opener |
+| `0xf4119a` Key Config opener (row `0x156`, target of the press switch's `je` at +23) | `SIG_KEY_CONFIG_OPEN` | The Key Config row clears Button Config mode first; both rows then run `mov ecx,[0x21b0040]` and open `cMenuKeyConfig` through `0x532840`, which creates a new `uGUIKeyConfig` each time |
+| `0xb797a0` message lookup | `SIG_GUI_MESSAGE` | Installed when the option window first loads. Index `0x5000` on the option text returns "Button Config". In Button Config mode, `keyconfig.gmd` (found by key `kc_title_en` through `rGUIMessage::getIndex` at `0x14f97a0`) gets controller wording for indices 0, 1, 3, 6, 11, 12, and 14. Everything else chains to Revival's target |
 
 The busiest tab (Display) has 15 rows in 4 captions; Input goes from 12 to 13 rows in 3 captions, and from 3 to 4 buttons out of 16 slots.
 
 ## Key Config
+
+`cMenuKeyConfig` (at `[0x21b0040]+0x13410`) drives `uGUIKeyConfig` through three abstract interfaces, all MSVC thiscall with one deleting destructor in slot 0:
+
+| Interface | Slots |
+| --- | --- |
+| `cCategoryListItems` | getItemNum(), getName(cat), getState(cat) |
+| `cKeyListItems` | getGroupName(group), getItemNum(cat), getGroupId(row,cat), getSerialNumber(row,cat), getKey(Key* sret,row,cat), getDetail(row,cat), getState(row,cat), getOverlapSerialNumber(row,cat), getOption(row,cat) |
+| `cInputEventHandler` | onClose, onInitialize, onBlankAll, onUndo(cat,row,key), onApply, onChangeCategory, onChangeKey(cat,row,key), onChangeSortType(index), onKeyListSubMenu(cat,row), onCategoryListSubMenu(cat); each takes the window first |
+
+`Key` is `{u16 code, u16 flags}` passed by value. The window copies everything it reads, so the item objects can be temporaries. Its menu's own handler is the subobject at `menu+0x7c`.
+
+| Site | Pattern | Button Config change |
+| --- | --- | --- |
+| `0x55d3b0` `cMenuKeyConfig::showGUI` | `SIG_KC_SHOW` | In Button Config mode, hands the window our category list, key list and handler, then shows it. The calls inside name `isShowable`, `setCategoryListItems` (`0xeb69d0`), `setKeyListItems` (`0xeb6e60`), `setInputEventHandler` (`0xeb6ce0`) and `show` |
+| `0xeb5ea0` input mode update | `SIG_KC_MOVE_INPUT` | For our window only: listens to the controller instead of the keyboard, then pushes the undo record (`0xeb68c0` on 16-byte slot `0x259 + cat`; categories past the third share slot 0, so Button Config keeps its own undo per tab), sets the row (`0xeb6cf0` on `+0x2370`) and returns to list mode with `setMode(3)` (`0xeb7420`). The row being edited is `[[+0x2490]+0x6a8]`, the category `[[+0x1df0]+0x6a8]`, and the key before editing `+0x25c0` |
+| `0xeb6d70` `cKeySettingItem::setKey` | `SIG_KC_ROW_KEY` | Writes pad icons into the row's message object `[item+0x48]` through `0x158d3b0` |
+| `0xeb8207` sort pulldown fill in `setDefaultTexts` | `SIG_KC_SORT_FILL` | Adds the vocation names to the pulldown at `+0xd20` (`addMessage` `0xd667b0`, `setVisibleSize` `0xd7a6f0`). `onChangeSortType` then reports the chosen vocation |
+| `0xeb7180` `setKeyListKeysAndStates` | `SIG_KC_REFRESH_KEYS` | Called after each change to redraw every row's binding |
+| `0xb8f350` `sInputManager::setJobId(JOB_ENUM)` | `SIG_SET_JOB` | Records the player's vocation. The byte at `0xb8f34f` is filler: the epilogue never pops it |
+
+The pad icon tags follow the client's pad-bit table at `0xda8c0f`: `PAD_RD` A, `PAD_RR` B, `PAD_RL` X, `PAD_RU` Y, `PAD_L1`/`PAD_R1` shoulders, `PAD_L2`/`PAD_R2` triggers, `PAD_L3`/`PAD_R3` sticks, `PAD_START`, `PAD_BACK`, and `PAD_K_UP`, `PAD_K_DOWN`, `PAD_LEFT`, `PAD_RIGHT` for the D-pad. Key Config writes modifiers before the key with no separator, for example `<ICON KB_SHIFT><ICON KB_A>`.
 
 `KeyConfigTextTable.kctt`: `u32 version (1), u32 count (81)`, then `count` entries of `{u32 key-custom index, u32 detail message, u32 sort key, u32 group}`. Groups are the four `keyconfig_group.gmd` names: Action, Job Action, Tool, Menu. Detail messages in `keyconfig_detail.gmd` name each vocation's skill per slot, for example slot `0x05` is "(Pr) Field Shift (Sh) Force Burst" and slot `0x59` is "(Al) Change Elixir (Sp) Attack Boost".
 
