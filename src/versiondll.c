@@ -83,9 +83,44 @@ static void load_revival(void) {
     }
 }
 
+typedef int(__cdecl *DevStartFn)(HMODULE host);
+
+/* A DDOPadBind-dev.dll beside this file takes over from the built-in addon,
+ * so a development build can be linked in without rebuilding the mod. */
+static int start_dev_build(void) {
+    char path[MAX_PATH + 32];
+    char *slash = NULL;
+    char *at;
+    HMODULE dev;
+    DevStartFn start;
+    DWORD len = GetModuleFileNameA(g_self, path, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) {
+        return 0;
+    }
+    for (at = path; *at; at++) {
+        if (*at == '\\' || *at == '/') {
+            slash = at;
+        }
+    }
+    if (slash) {
+        slash[1] = 0;
+    } else {
+        path[0] = 0;
+    }
+    lstrcatA(path, "DDOPadBind-dev.dll");
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+        return 0;
+    }
+    dev = LoadLibraryA(path);
+    start = dev ? (DevStartFn)(void *)GetProcAddress(dev, "DDOPadBind_Start") : NULL;
+    return start && start(g_self);
+}
+
 static DWORD WINAPI boot_addon(LPVOID param) {
     (void)param;
-    pad_imports_install(g_self);
+    if (!start_dev_build()) {
+        pad_imports_install(g_self);
+    }
     return 0;
 }
 

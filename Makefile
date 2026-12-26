@@ -17,7 +17,7 @@ ASI_HOOK := $(HOOK) src/padimports.c
 FULL_HOOK := $(HOOK) src/padimports.c src/optionmenu.c src/buttonconfig.c src/codepatch.c
 HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h src/padimports.h src/buttonconfig.h src/codepatch.h src/runtime.h src/inputsplit.h
 
-.PHONY: all test windows full linux lite clean
+.PHONY: all test windows full dev linux lite clean
 
 all: test windows full linux lite
 
@@ -59,7 +59,15 @@ $(LITE_ZIP): $(DIST)/xinput1_3.dll $(DIST)/DDOPadBind.asi $(DIST)/DDOPadBind.exe
 	rm -f $@
 	cd $(DIST) && zip -X -q ../$(notdir $@) xinput1_3.dll DDOPadBind.asi DDOPadBind.exe ddo_padbind.ini
 
-full: $(FULL_ZIP)
+full: $(FULL_ZIP) $(FULL)/DDOPadBind-dev.dll
+
+# Link this into the game folder next to version.dll to test a build without
+# rebuilding the launcher mod; version.dll prefers it over its built-in copy.
+dev: $(FULL)/DDOPadBind-dev.dll
+
+$(FULL)/DDOPadBind-dev.dll: src/devaddon.c $(FULL_HOOK) $(CORE) $(HOOK_HEADERS)
+	mkdir -p $(FULL)
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/devaddon.c $(FULL_HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
 # Takes the place of Revival's version.dll, the only loader beside DDO.exe
 # that a launcher mod can replace.

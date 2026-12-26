@@ -149,6 +149,21 @@ make
 
 `make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. It also covers the option window patterns, the generated hook stubs, adding the Button Config row to a fabricated option table, the Key Config hook patterns against the client's own bytes, and per-vocation bindings and their ini sections. `make windows` writes the Windows install files to `dist/lite/`, including `DDOPadBind.exe`. `make lite` packs them into `dist/DDOPadBind-lite.zip`. `make full` builds the full edition into `dist/full/` and packs the launcher mod `dist/DDOPadBind.zip`. `make linux` builds the native binder.
 
+### Testing full-edition builds
+
+The Revival launcher rewrites `version.dll` from its stored copy of the mod at every start, so a link to `version.dll` does not survive. Instead, `make full` (or `make dev`) also writes `dist/full/DDOPadBind-dev.dll`, which stays out of the zip. When a file with that name sits beside `version.dll` in the game folder, the installed `version.dll` loads it in place of its built-in addon. The ini and log stay in the game folder either way.
+
+1. Add `dist/DDOPadBind.zip` through the launcher once, from this version or later, and apply it.
+2. Link the development build into the game folder, next to `DDO.exe` and `version.dll`:
+
+   ```bash
+   ln -sf "$PWD/dist/full/DDOPadBind-dev.dll" "/path/to/game/DDOPadBind-dev.dll"
+   ```
+
+3. After that, `git pull && make dev` and a game restart pick up each new build. The log shows `development build running from ...` when the linked file is in use.
+
+Delete the link to go back to the addon built into the installed mod. Reinstall the zip only when `src/versiondll.c` changes.
+
 `tools/mtformats/` reads and writes the game's ARC, XFS (`.tmo` and other tables), and GMD formats for research. `research/option-menu.md` records the option window layout and code findings. Game files and anything extracted from them stay out of the repository.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.
