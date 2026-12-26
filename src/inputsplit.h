@@ -18,4 +18,20 @@ int pad_bind_query(const PadBind *bind, int get_type, const PadState *now, const
 int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type, const PadState *now,
                    const PadState *before, int trigger_threshold);
 
+enum {
+    CHORD_GROUP_NONE = 0,
+    CHORD_GROUP_FIELD,
+    CHORD_GROUP_MENU
+};
+
+typedef struct ChordTable {
+    uint16_t chord[KEY_TABLE_LEN][PAD_CHORD_ALT];
+    uint8_t group[KEY_TABLE_LEN];
+    int trigger_threshold;
+    int ready;
+} ChordTable;
+
+void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *masks, const KeyEntrySnap *original);
+int chord_table_shadowed(const ChordTable *table, int kb, uint16_t held);
+
 #endif

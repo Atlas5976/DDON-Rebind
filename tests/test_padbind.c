@@ -217,12 +217,22 @@ int main(void) {
         state.buttons = 0x0100;
         expect(pad_capture_update(&capture, &state, 1400) == PAD_CAPTURE_LISTEN, "holding LB keeps listening");
         state.buttons = 0x4100;
-        expect(pad_capture_update(&capture, &state, 1600) == PAD_CAPTURE_LISTEN, "adding X while LB is held keeps listening");
-        memset(&state, 0, sizeof(state));
-        expect(pad_capture_update(&capture, &state, 1800) == PAD_CAPTURE_DONE, "releasing the held chord finishes capture");
+        expect(pad_capture_update(&capture, &state, 1600) == PAD_CAPTURE_DONE,
+               "adding X while LB is held confirms the chord at once");
         captured.buttons = capture.chord;
         pad_chord_format(captured, text, (int)sizeof(text));
         expect(strcmp(text, "LB+X") == 0, "held LB and X become the chord LB+X");
+
+        pad_capture_start(&capture, 30);
+        memset(&state, 0, sizeof(state));
+        pad_capture_update(&capture, &state, 0);
+        state.buttons = 0x1000;
+        expect(pad_capture_update(&capture, &state, 100) == PAD_CAPTURE_LISTEN, "holding A alone keeps listening");
+        memset(&state, 0, sizeof(state));
+        expect(pad_capture_update(&capture, &state, 200) == PAD_CAPTURE_DONE, "releasing a single button confirms it");
+        captured.buttons = capture.chord;
+        pad_chord_format(captured, text, (int)sizeof(text));
+        expect(strcmp(text, "A") == 0, "a single press becomes that button");
 
         pad_capture_start(&capture, 30);
         memset(&state, 0, sizeof(state));
@@ -233,10 +243,10 @@ int main(void) {
         pad_capture_start(&capture, 30);
         pad_capture_update(&capture, &state, 0);
         state.lt = 200;
+        pad_capture_update(&capture, &state, 100);
         state.buttons = 0x1000;
-        pad_capture_update(&capture, &state, 200);
-        expect(pad_capture_update(&capture, &state, 5200) == PAD_CAPTURE_DONE,
-               "a chord still held when the five seconds end is kept");
+        expect(pad_capture_update(&capture, &state, 200) == PAD_CAPTURE_DONE,
+               "pressing A while LT is held confirms at once");
         captured.buttons = capture.chord;
         pad_chord_format(captured, text, (int)sizeof(text));
         expect(strcmp(text, "LT+A") == 0, "held trigger and A become LT+A");
@@ -404,6 +414,44 @@ int main(void) {
             expect(setting[0x01] == 0x2000, "menu cancel moves to B");
             expect(setting[0x20] == 0x2000, "interact prompt stays on B");
             expect(setting[0x24] == 0x0400, "grab prompt moves to LT");
+            setting[0x21] = 0x0200;
+            setting[0x22] = 0x0100;
+            original_setting[0x21] = 0x0200;
+            original_setting[0x22] = 0x0100;
+            pad_bind_parse("LT", &cfg.bind[ACT_GUARD]);
+            pad_bind_parse("None", &cfg.bind[ACT_ATTRACT]);
+            pad_setting_apply(setting, &masks, &cfg, original_setting);
+            expect(setting[0x22] == 0x0400, "left palette guide follows the left palette to LT");
+            expect(setting[0x21] == 0, "unbound right palette clears its guide");
+            pad_bind_parse("Default", &cfg.bind[ACT_GUARD]);
+            pad_bind_parse("Default", &cfg.bind[ACT_ATTRACT]);
+            pad_setting_apply(setting, &masks, &cfg, original_setting);
+            expect(setting[0x22] == 0x0100 && setting[0x21] == 0x0200, "default palettes restore their guides");
+            cfg.bind[ACT_MENU].chord[0].buttons = pad_button_bit(BTN_BACK);
+            pad_setting_apply(setting, &masks, &cfg, original_setting);
+            expect(setting[0x02] == 0x0020 && setting[0x37] == 0x0020, "game menu guide follows the menu button");
+            pad_bind_parse("Default", &cfg.bind[ACT_MENU]);
+        }
+
+        {
+            ChordTable chords;
+            PadConfig shadow_cfg;
+            uint16_t rt_x = (uint16_t)(pad_button_bit(BTN_RT) | pad_button_bit(BTN_X));
+            uint16_t rb_x = (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_X));
+            pad_config_defaults(&shadow_cfg);
+            shadow_cfg.bind[ACT_ELIXIR].chord[0].buttons = rt_x;
+            chord_table_build(&chords, &shadow_cfg, &masks, original);
+            expect(chord_table_shadowed(&chords, 0x0C, rt_x), "RT+X sets aside the normal attack on X");
+            expect(!chord_table_shadowed(&chords, 0x59, rt_x), "RT+X fires the job action bound to it");
+            expect(!chord_table_shadowed(&chords, 0x0C, pad_button_bit(BTN_X)), "X alone still attacks");
+            expect(chord_table_shadowed(&chords, 0x0C, rb_x), "the right palette chord sets aside the normal attack");
+            expect(!chord_table_shadowed(&chords, 0x3E, rt_x), "menu X is not set aside by a field chord");
+            expect(!chord_table_shadowed(&chords, 0x38, rt_x), "a trigger-only binding is never set aside");
+            expect(!chord_table_shadowed(&chords, 0x0C, (uint16_t)(pad_button_bit(BTN_LT) | pad_button_bit(BTN_X))),
+                   "a held modifier with no chord of its own leaves X alone");
+            shadow_cfg.enabled = 0;
+            chord_table_build(&chords, &shadow_cfg, &masks, original);
+            expect(!chord_table_shadowed(&chords, 0x0C, rt_x), "nothing is set aside while bindings are off");
         }
 
         {

@@ -10,6 +10,7 @@
 
 #define MAX_TABLES 16
 #define MAX_PAD_TABLES 8
+#define TABLE_SETTLE_MS 500u
 
 typedef struct FoundTable {
     uintptr_t pointers;
@@ -18,7 +19,7 @@ typedef struct FoundTable {
     KeyEntrySnap original[KEY_TABLE_LEN];
     KeyEntrySnap written[KEY_TABLE_LEN];
     uint8_t wrote[KEY_TABLE_LEN];
-    int logged_stale;
+    DWORD changed_tick;
 } FoundTable;
 
 typedef struct FoundPad {
@@ -35,6 +36,7 @@ static int g_lock_ready;
 static PadConfig g_pub_cfg;
 static KeyMasks g_pub_masks;
 static KeyEntrySnap g_pub_touch;
+static ChordTable g_pub_chords;
 static int g_pub_ready;
 static char g_log_path[MAX_PATH];
 static HANDLE g_thread;
@@ -264,7 +266,7 @@ static int table_objects_unchanged(const FoundTable *table) {
 
 static void snapshot_table(FoundTable *table) {
     int kb;
-    table->logged_stale = 0;
+    table->changed_tick = 0;
     memset(table->wrote, 0, sizeof(table->wrote));
     for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
         uint32_t object = 0;
@@ -588,12 +590,21 @@ static void publish_snapshot(void) {
     if (!g_lock_ready) {
         return;
     }
-    EnterCriticalSection(&g_pub_lock);
-    g_pub_cfg = g_cfg;
-    g_pub_masks = g_masks;
-    g_pub_touch = g_touch_original;
-    g_pub_ready = g_masks_ready && g_touch_original_ready;
-    LeaveCriticalSection(&g_pub_lock);
+    {
+        ChordTable chords;
+        if (g_masks_ready && g_table_count > 0) {
+            chord_table_build(&chords, &g_cfg, &g_masks, g_tables[0].original);
+        } else {
+            memset(&chords, 0, sizeof(chords));
+        }
+        EnterCriticalSection(&g_pub_lock);
+        g_pub_cfg = g_cfg;
+        g_pub_masks = g_masks;
+        g_pub_touch = g_touch_original;
+        g_pub_chords = chords;
+        g_pub_ready = g_masks_ready && g_touch_original_ready;
+        LeaveCriticalSection(&g_pub_lock);
+    }
 }
 
 static void finish_pad_pass(void) {
@@ -650,21 +661,35 @@ static void scan_pad_tables(void) {
             readable_protect(info.Protect) && info.RegionSize >= bytes) {
             cursor = (cursor + 3u) & ~(uintptr_t)3u;
             while (range_fits(cursor, end, bytes) && g_pad_count < MAX_PAD_TABLES) {
-                uint32_t setting[PAD_SETTING_COUNT];
+                static unsigned char buf[SCAN_CHUNK + PAD_SETTING_COUNT * sizeof(uint32_t)];
+                size_t want = (size_t)(end - cursor);
+                size_t offset;
                 if (scan_budget_gone(started)) {
                     g_pad_addr = cursor;
                     return;
                 }
-                if (!safe_copy(cursor, setting, sizeof(setting))) {
+                if (want > sizeof(buf)) {
+                    want = sizeof(buf);
+                }
+                if (!safe_copy(cursor, buf, want)) {
                     break;
                 }
-                if (pad_setting_matches(setting, &g_masks) && !already_have_pad(cursor) &&
-                    region_private_writable(cursor, bytes)) {
-                    g_pads[g_pad_count].setting = cursor;
-                    memcpy(g_pads[g_pad_count].original, setting, sizeof(setting));
-                    g_pad_count++;
+                for (offset = 0; offset + bytes <= want && g_pad_count < MAX_PAD_TABLES; offset += 4) {
+                    uint32_t setting[PAD_SETTING_COUNT];
+                    uint32_t jump;
+                    memcpy(&jump, buf + offset + 0x1Bu * sizeof(uint32_t), sizeof(jump));
+                    if (jump != g_masks.button[BTN_A]) {
+                        continue;
+                    }
+                    memcpy(setting, buf + offset, bytes);
+                    if (pad_setting_matches(setting, &g_masks) && !already_have_pad(cursor + offset) &&
+                        region_private_writable(cursor + offset, bytes)) {
+                        g_pads[g_pad_count].setting = cursor + offset;
+                        memcpy(g_pads[g_pad_count].original, setting, sizeof(setting));
+                        g_pad_count++;
+                    }
                 }
-                cursor += 4;
+                cursor += want - bytes + 4;
             }
         }
         if (end <= g_pad_addr) {
@@ -740,19 +765,25 @@ static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
 static void refresh_pad_defaults(FoundPad *pad, const uint32_t *setting, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        int slot = pad_action_pad_btn(action);
-        if (slot < 0 || slot >= PAD_SETTING_COUNT || !pad_chord_is_keep(cfg->bind[action].chord[0])) {
+        int which;
+        if (!pad_chord_is_keep(cfg->bind[action].chord[0])) {
             continue;
         }
-        if (!pad->wrote[slot]) {
-            if (setting[slot] != pad->original[slot]) {
-                pad->original[slot] = setting[slot];
+        for (which = 0; which < pad_action_pad_slot_count(action); which++) {
+            int slot = pad_action_pad_slot_at(action, which);
+            if (slot < 0 || slot >= PAD_SETTING_COUNT) {
+                continue;
             }
-            continue;
-        }
-        if (setting[slot] != pad->written[slot] && setting[slot] != pad->original[slot]) {
-            pad->original[slot] = setting[slot];
-            pad->wrote[slot] = 0;
+            if (!pad->wrote[slot]) {
+                if (setting[slot] != pad->original[slot]) {
+                    pad->original[slot] = setting[slot];
+                }
+                continue;
+            }
+            if (setting[slot] != pad->written[slot] && setting[slot] != pad->original[slot]) {
+                pad->original[slot] = setting[slot];
+                pad->wrote[slot] = 0;
+            }
         }
     }
 }
@@ -760,32 +791,79 @@ static void refresh_pad_defaults(FoundPad *pad, const uint32_t *setting, const P
 static void remember_pad_writes(FoundPad *pad, const uint32_t *setting, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        int slot = pad_action_pad_btn(action);
-        if (slot < 0 || slot >= PAD_SETTING_COUNT) {
-            continue;
+        int which;
+        for (which = 0; which < pad_action_pad_slot_count(action); which++) {
+            int slot = pad_action_pad_slot_at(action, which);
+            if (slot < 0 || slot >= PAD_SETTING_COUNT) {
+                continue;
+            }
+            if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+                pad->wrote[slot] = 0;
+                continue;
+            }
+            pad->written[slot] = setting[slot];
+            pad->wrote[slot] = 1;
         }
-        if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
-            pad->wrote[slot] = 0;
-            continue;
-        }
-        pad->written[slot] = setting[slot];
-        pad->wrote[slot] = 1;
     }
+}
+
+/* The game rebuilds its key entries on login and job change. Entries that
+ * still hold this addon's writes keep the original read before the rebuild. */
+static void reload_table(FoundTable *table, int index) {
+    static KeyEntrySnap old_original[KEY_TABLE_LEN];
+    static KeyEntrySnap old_written[KEY_TABLE_LEN];
+    uint8_t old_wrote[KEY_TABLE_LEN];
+    char line[96];
+    int kb;
+    memcpy(old_original, table->original, sizeof(old_original));
+    memcpy(old_written, table->written, sizeof(old_written));
+    memcpy(old_wrote, table->wrote, sizeof(old_wrote));
+    snapshot_table(table);
+    for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
+        if (old_wrote[kb] && snap_equal(&table->original[kb], &old_written[kb])) {
+            table->original[kb] = old_original[kb];
+        }
+    }
+    if (index == 0) {
+        g_touch_original = table->original[0x02];
+    }
+    snprintf(line, sizeof(line), "action table %d reloaded by the game, applying bindings again", index);
+    log_line(line);
+}
+
+static void drop_table(int index) {
+    char line[96];
+    snprintf(line, sizeof(line), "action table %d went away, scanning again", index);
+    log_line(line);
+    if (index < g_table_count - 1) {
+        memmove(&g_tables[index], &g_tables[index + 1], (size_t)(g_table_count - 1 - index) * sizeof(g_tables[0]));
+    }
+    g_table_count--;
+    g_tables_at_pass = g_table_count;
+    g_scan_done = 0;
 }
 
 static void apply_all(const PadConfig *cfg) {
     int i;
     for (i = 0; i < g_table_count; i++) {
         if (!key_table_valid(&g_mem, g_tables[i].pointers, &g_tables[i].layout) ||
-            !table_objects_are_private(g_tables[i].pointers, &g_tables[i].layout) ||
-            !table_objects_unchanged(&g_tables[i])) {
-            if (!g_tables[i].logged_stale) {
-                char line[96];
-                snprintf(line, sizeof(line), "action table %d changed, leaving it alone", i);
-                log_line(line);
-                g_tables[i].logged_stale = 1;
-            }
+            !table_objects_are_private(g_tables[i].pointers, &g_tables[i].layout)) {
+            drop_table(i);
+            i--;
             continue;
+        }
+        if (!table_objects_unchanged(&g_tables[i])) {
+            /* Wait for the rebuild to settle before reading its new defaults. */
+            if (!g_tables[i].changed_tick) {
+                g_tables[i].changed_tick = GetTickCount() | 1u;
+                continue;
+            }
+            if (GetTickCount() - g_tables[i].changed_tick < TABLE_SETTLE_MS) {
+                continue;
+            }
+            reload_table(&g_tables[i], i);
+        } else {
+            g_tables[i].changed_tick = 0;
         }
         refresh_table_defaults(&g_tables[i], cfg);
         key_apply_table(&g_mem, g_tables[i].pointers, &g_tables[i].layout, &g_masks, cfg, g_tables[i].original);
@@ -987,6 +1065,16 @@ int gamehook_touch_original(KeyEntrySnap *snap) {
     ready = g_pub_ready;
     LeaveCriticalSection(&g_pub_lock);
     return ready;
+}
+
+int gamehook_copy_chords(ChordTable *chords) {
+    if (!chords || !g_lock_ready) {
+        return 0;
+    }
+    EnterCriticalSection(&g_pub_lock);
+    *chords = g_pub_chords;
+    LeaveCriticalSection(&g_pub_lock);
+    return chords->ready;
 }
 
 void gamehook_stop(void) {

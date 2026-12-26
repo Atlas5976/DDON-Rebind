@@ -1,5 +1,7 @@
 #include "inputsplit.h"
 
+#include <string.h>
+
 static int chord_from_snap(const KeyEntrySnap *snap, const KeyMasks *masks, PadChord *chord) {
     int button;
     int matched = 0;
@@ -67,4 +69,102 @@ int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type
         chord_from_snap(&second, masks, &bind.chord[1]);
     }
     return pad_bind_query(&bind, get_type, now, before, trigger_threshold);
+}
+
+static uint16_t modifier_bits(void) {
+    uint16_t bits = 0;
+    int button;
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if (pad_button_is_modifier(button)) {
+            bits |= pad_button_bit(button);
+        }
+    }
+    return bits;
+}
+
+void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *masks, const KeyEntrySnap *original) {
+    int action;
+    if (!table) {
+        return;
+    }
+    memset(table, 0, sizeof(*table));
+    if (!cfg || !masks || !masks->ready || !cfg->enabled) {
+        return;
+    }
+    table->trigger_threshold = cfg->trigger_threshold;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        int which;
+        uint8_t group = pad_action_tab(action) == PAD_TAB_MENUS ? CHORD_GROUP_MENU : CHORD_GROUP_FIELD;
+        for (which = 0; which < pad_action_kb_count(action); which++) {
+            int kb = pad_action_kb_at(action, which);
+            const KeyEntrySnap *snap;
+            PadBind bind;
+            int i;
+            if (kb < 0 || kb >= KEY_TABLE_LEN) {
+                continue;
+            }
+            snap = original ? &original[kb] : NULL;
+            if (!key_effective_bind(cfg, action, masks, snap, &bind)) {
+                if (!snap) {
+                    continue;
+                }
+                memset(&bind, 0, sizeof(bind));
+                chord_from_snap(snap, masks, &bind.chord[0]);
+                if (snap->pad2 && (snap->flag & 0x0100u)) {
+                    KeyEntrySnap second = *snap;
+                    second.pad = snap->pad2;
+                    second.flag = (uint16_t)(snap->flag >> 8);
+                    chord_from_snap(&second, masks, &bind.chord[1]);
+                }
+            }
+            for (i = 0; i < PAD_CHORD_ALT; i++) {
+                table->chord[kb][i] = pad_chord_is_keep(bind.chord[i]) ? 0 : bind.chord[i].buttons;
+            }
+            table->group[kb] = group;
+        }
+    }
+    table->ready = 1;
+}
+
+/* The client checks that a binding's own modifiers are held but never that
+ * other modifiers are up, so X also fires while RT+X is pressed. A chord is
+ * set aside when a longer chord on the same button is fully held. */
+int chord_table_shadowed(const ChordTable *table, int kb, uint16_t held) {
+    uint16_t modifiers = modifier_bits();
+    int active = 0;
+    int i;
+    if (!table || !table->ready || kb < 0 || kb >= KEY_TABLE_LEN || table->group[kb] == CHORD_GROUP_NONE) {
+        return 0;
+    }
+    for (i = 0; i < PAD_CHORD_ALT; i++) {
+        uint16_t chord = table->chord[kb][i];
+        int other;
+        int shadowed = 0;
+        if (chord == 0 || (chord & held) != chord) {
+            continue;
+        }
+        if ((chord & (uint16_t)~modifiers) == 0) {
+            return 0;
+        }
+        active = 1;
+        for (other = 0; other < KEY_TABLE_LEN && !shadowed; other++) {
+            int j;
+            if (other == kb || table->group[other] != table->group[kb]) {
+                continue;
+            }
+            for (j = 0; j < PAD_CHORD_ALT; j++) {
+                uint16_t longer = table->chord[other][j];
+                uint16_t extra = (uint16_t)(longer & (uint16_t)~chord);
+                if (longer != 0 && (longer & chord) == chord && extra != 0 && (extra & (uint16_t)~modifiers) == 0 &&
+                    (longer & held) == longer) {
+                    shadowed = 1;
+                    break;
+                }
+            }
+        }
+        if (!shadowed) {
+            return 0;
+        }
+    }
+    return active;
 }

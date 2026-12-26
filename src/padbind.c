@@ -319,6 +319,53 @@ int pad_action_pad_btn(int action) {
     return k_actions[action].pad_btn;
 }
 
+/* sPadExt slots that only drive HUD button guides: the palette labels read the
+ * weapon slots, and the game-menu guide reads its own slot next to Start. */
+static const struct {
+    int action;
+    int slot;
+} k_extra_pad_slots[] = {
+    {ACT_GUARD, 0x22},
+    {ACT_ATTRACT, 0x21},
+    {ACT_SKILL3, 0x1E},
+    {ACT_SKILL4, 0x1F},
+    {ACT_MENU, 0x37}
+};
+
+int pad_action_pad_slot_count(int action) {
+    int count = pad_action_pad_btn(action) >= 0 ? 1 : 0;
+    size_t i;
+    for (i = 0; i < sizeof(k_extra_pad_slots) / sizeof(k_extra_pad_slots[0]); i++) {
+        if (k_extra_pad_slots[i].action == action) {
+            count++;
+        }
+    }
+    return count;
+}
+
+int pad_action_pad_slot_at(int action, int which) {
+    size_t i;
+    if (action < 0 || action >= PAD_ACT_COUNT || which < 0) {
+        return -1;
+    }
+    if (k_actions[action].pad_btn >= 0) {
+        if (which == 0) {
+            return k_actions[action].pad_btn;
+        }
+        which--;
+    }
+    for (i = 0; i < sizeof(k_extra_pad_slots) / sizeof(k_extra_pad_slots[0]); i++) {
+        if (k_extra_pad_slots[i].action != action) {
+            continue;
+        }
+        if (which == 0) {
+            return k_extra_pad_slots[i].slot;
+        }
+        which--;
+    }
+    return -1;
+}
+
 int pad_action_tab(int action) {
     if (action < 0 || action >= PAD_ACT_COUNT) {
         return -1;

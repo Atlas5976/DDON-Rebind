@@ -9,6 +9,7 @@ extern "C" {
 
 #define PAD_ACT_COUNT 55
 #define PAD_TAB_COUNT 5
+#define PAD_TAB_MENUS 3
 #define PAD_TAB_OPTIONS 4
 #define PAD_OPT_COUNT 1
 #define PAD_BTN_COUNT 16
@@ -133,6 +134,8 @@ int pad_action_kb(int action);
 int pad_action_kb_count(int action);
 int pad_action_kb_at(int action, int which);
 int pad_action_pad_btn(int action);
+int pad_action_pad_slot_count(int action);
+int pad_action_pad_slot_at(int action, int which);
 int pad_action_tab(int action);
 int pad_tab_count(void);
 const char *pad_tab_label(int tab);

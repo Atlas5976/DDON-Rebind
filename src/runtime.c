@@ -189,6 +189,15 @@ void pad_runtime_apply_state(XINPUT_STATE *state) {
     state->Gamepad.sThumbRY = 0;
 }
 
+int pad_runtime_pad_state(PadState *now, PadState *before) {
+    if (!now || !before || !g_pad_seen) {
+        return 0;
+    }
+    *now = g_pad_now;
+    *before = g_pad_before;
+    return 1;
+}
+
 int pad_runtime_game_pad(PadState *now, PadState *before, int *threshold) {
     const PadConfig *cfg;
     if (!now || !before || !g_pad_seen) {

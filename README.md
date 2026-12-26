@@ -71,7 +71,7 @@ Build the native binder with `make linux`, then bind actions on Linux from the g
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
 3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, Menus, and Options.
 4. Select an action, or move the mouse over a row. A tooltip explains that action, and it disappears when you leave the row. The Job tab starts with Left Palette and Right Palette, which start on LB and RB, then lists Job action 3 through Job action 16. Each tooltip names the vocation action on that row. Confirm starts a 5 second listen for the controller the game is using.
-5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Interact is now LT`.
+5. Press a single button and release it to save that button. For a chord such as `LB+X`, hold the first button and press the second: the chord saves the moment both are down. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Interact is now LT`.
 6. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
 7. Cancel closes the menu.
 
@@ -95,6 +95,12 @@ Interact is the contextual prompt on world objects. Grab is grappling an enemy o
 
 The game checks a combination as held modifiers plus the action button. Two face buttons together are not a combination the client can require, so the binder records one action button and any modifiers held with it.
 
+The client only checks that a binding's own modifiers are held. On its own, `RT+X` would also fire the normal attack on `X`. The addon gives the longer chord priority: while every button of a bound chord such as `RT+X` is held, actions on the shorter `X` stay quiet. Menu actions are compared only with other menu actions, and bindings made only of shoulder buttons, triggers, or stick clicks, such as the palettes and the multi shortcut, always fire.
+
+The controller HUD guides that read the pad layout follow your binds as soon as you confirm one: Jump, Interact, Grab, the normal skills, both palettes, Dash, Lock-on, Camera reset, the game menu, chat, and the multi shortcut and simple communication buttons. An unbound action clears its guide. The client draws the multi shortcut and simple communication icons beside the triggers at fixed positions, and caches the key icons used by the mini-map and other prompts until it rebuilds its button guides. Opening the PC key config and applying it should make the client rebuild those guides.
+
+The client rebuilds its action tables after login and job changes. The addon logs `action table N reloaded by the game, applying bindings again` and writes your binds into the new tables. A table that disappears is logged as `went away, scanning again`.
+
 Button prompts follow the action tables when the game reads those tables for the prompt. After launch, `ddo_padbind.log` should show `worker started`, then `scanning for the game action tables`, then `action bindings applied`. After Back and the right stick, or Insert, it should also show `controller actions menu opened` and `controller actions menu drawn`. The tables appear after the client finishes loading its key preset, so `waiting for the game action tables` can appear until that load finishes. Each accepted table is logged as `action table`. A candidate whose objects are not live key-custom objects is logged as rejected and is left unchanged. A `scanning at=` line means the search is still moving through memory. If the log stops at `addon loaded`, the worker thread did not start.
 
 ## Build
@@ -106,6 +112,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, and palette chords for custom skills. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

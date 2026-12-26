@@ -410,25 +410,28 @@ int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig 
         return 0;
     }
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        int slot = pad_action_pad_btn(action);
-        uint32_t mask;
-        if (slot < 0 || slot >= PAD_SETTING_COUNT) {
-            continue;
-        }
-        if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
-            if (original) {
-                setting[slot] = original[slot];
+        int which;
+        for (which = 0; which < pad_action_pad_slot_count(action); which++) {
+            int slot = pad_action_pad_slot_at(action, which);
+            uint32_t mask;
+            if (slot < 0 || slot >= PAD_SETTING_COUNT) {
+                continue;
             }
-            continue;
+            if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+                if (original) {
+                    setting[slot] = original[slot];
+                }
+                continue;
+            }
+            if (!cfg->enabled) {
+                continue;
+            }
+            mask = pad_chord_mask(cfg->bind[action].chord[0], masks);
+            if (cfg->bind[action].chord[1].buttons != 0 && !pad_chord_is_keep(cfg->bind[action].chord[1])) {
+                mask |= pad_chord_mask(cfg->bind[action].chord[1], masks);
+            }
+            setting[slot] = mask;
         }
-        if (!cfg->enabled) {
-            continue;
-        }
-        mask = pad_chord_mask(cfg->bind[action].chord[0], masks);
-        if (cfg->bind[action].chord[1].buttons != 0 && !pad_chord_is_keep(cfg->bind[action].chord[1])) {
-            mask |= pad_chord_mask(cfg->bind[action].chord[1], masks);
-        }
-        setting[slot] = mask;
     }
     return 1;
 }
