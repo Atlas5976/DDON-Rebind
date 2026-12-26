@@ -179,9 +179,11 @@ int main(void) {
                    strstr(pad_action_hint(ACT_GUARD), "Seeker: Rope Stance") != NULL &&
                    strstr(pad_action_hint(ACT_GUARD), "Hunter:") == NULL,
                "job action tooltips list only the vocations that use that row");
-        expect(strstr(pad_action_hint(ACT_ELIXIR), "Spirit Lancer: Attack Boost") != NULL &&
+        expect(strstr(pad_action_hint(ACT_JOB2), "Spirit Lancer: Attack Boost") != NULL &&
                    strstr(pad_action_hint(ACT_LOCKON), "High Scepter: Lock-on") != NULL,
                "job action tooltips name the vocation action on that row");
+        expect(strstr(pad_action_hint(ACT_ELIXIR), "Spirit Lancer") == NULL,
+               "the controller reads Attack Boost from Job action 5, so Job action 9 is Alchemist only");
         expect(pad_action_hint(ACT_GRAB)[0] != 0 && strstr(pad_action_hint(ACT_MULTI), "shortcut palette") != NULL,
                "grab and multi shortcut tooltips describe those actions");
     }
