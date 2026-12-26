@@ -45,6 +45,7 @@ typedef struct MenuView {
     int scroll;
     int tab;
     int pad_connected;
+    unsigned pad_activity;
     uint32_t remain_ms;
     uint16_t held;
     char status[160];
@@ -89,6 +90,13 @@ static GetDeviceDataFn g_get_device_data;
 
 static GetStateFn g_get_state;
 static HMODULE g_xinput;
+
+static unsigned g_pad_activity;
+static unsigned g_seen_activity;
+static int g_seen_selected = -1;
+static int g_seen_tab = -1;
+static POINT g_hover_anchor;
+static int g_mouse_hover;
 
 static int g_insert_was;
 static int g_chord_was;
@@ -191,6 +199,7 @@ static void refresh_view_locked(const PadConfig *cfg, const char *status) {
     g_view.selected = g_selected;
     g_view.scroll = g_scroll;
     g_view.tab = g_tab;
+    g_view.pad_activity = g_pad_activity;
     g_view.held = g_capture.held;
     g_view.remain_ms = pad_capture_remaining_ms(&g_capture, GetTickCount());
     if (status) {
@@ -284,6 +293,7 @@ static void open_action_list(const PadConfig *cfg) {
     g_selected = menu_item(0, 0);
     g_scroll = 0;
     g_have_prev = 0;
+    g_pad_activity++;
     g_listening_action = -1;
     refresh_view_locked(cfg, menu_help());
 }
@@ -337,6 +347,10 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     if (!g_have_prev) {
         g_prev = *pad;
         g_have_prev = 1;
+    }
+    if (pad->buttons != g_prev.buttons || (pad->ly > 16000) != (g_prev.ly > 16000) ||
+        (pad->ly < -16000) != (g_prev.ly < -16000)) {
+        g_pad_activity++;
     }
 
     if (g_listening_action >= 0) {
@@ -490,7 +504,21 @@ static int hovered_action(const MenuView *view, float panel_left, float panel_to
     if (!view) {
         return -1;
     }
-    if (g_game_window && GetCursorPos(&cursor) && ScreenToClient(g_game_window, &cursor)) {
+    if (!g_game_window || !GetCursorPos(&cursor) || !ScreenToClient(g_game_window, &cursor)) {
+        return view->selected;
+    }
+    /* The game can leave its pointer resting over the panel, so the mouse only
+     * takes over the tooltip after it moves, until the controller is used again. */
+    if (view->pad_activity != g_seen_activity || view->selected != g_seen_selected || view->tab != g_seen_tab) {
+        g_seen_activity = view->pad_activity;
+        g_seen_selected = view->selected;
+        g_seen_tab = view->tab;
+        g_hover_anchor = cursor;
+        g_mouse_hover = 0;
+    } else if (cursor.x != g_hover_anchor.x || cursor.y != g_hover_anchor.y) {
+        g_mouse_hover = 1;
+    }
+    if (g_mouse_hover) {
         mouse_x = cursor.x - (int)panel_left;
         mouse_y = cursor.y - (int)panel_top;
         if (mouse_x >= 0 && mouse_x < PANEL_W && mouse_y >= 0 && mouse_y < PANEL_H) {
