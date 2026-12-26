@@ -1,5 +1,6 @@
 #include "gamehook.h"
 
+#include "codesig.h"
 #include "inputhook.h"
 #include "keytable.h"
 
@@ -78,6 +79,11 @@ static KeyEntrySnap g_touch_original;
 static int g_touch_original_ready;
 static uintptr_t g_game_base;
 static uintptr_t g_game_end;
+static int g_code_scanned;
+static uintptr_t g_icon_branch;
+static int g_icon_state = -1;
+static uintptr_t g_pad_ext_global;
+static int g_logged_pad_direct;
 
 static int readable_protect(DWORD protect) {
     protect &= 0xFF;
@@ -206,6 +212,143 @@ static int executable_protect(DWORD protect) {
     protect &= 0xFF;
     return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE ||
            protect == PAGE_EXECUTE_WRITECOPY;
+}
+
+static int range_readable(uintptr_t addr, size_t size) {
+    MEMORY_BASIC_INFORMATION info;
+    uintptr_t end = addr + size;
+    if (!addr || end < addr) {
+        return 0;
+    }
+    while (addr < end) {
+        uintptr_t base;
+        uintptr_t next;
+        if (!VirtualQuery((void *)addr, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+            (info.Protect & PAGE_GUARD) || !readable_protect(info.Protect)) {
+            return 0;
+        }
+        base = (uintptr_t)info.BaseAddress;
+        if (info.RegionSize > ~(uintptr_t)0 - base) {
+            return 0;
+        }
+        next = base + info.RegionSize;
+        if (next <= addr) {
+            return 0;
+        }
+        addr = next;
+    }
+    return 1;
+}
+
+typedef struct CodeHits {
+    int count;
+    uintptr_t first;
+    uint32_t operand;
+    int operands_agree;
+} CodeHits;
+
+/* Counts matches across every executable section of the game image and
+ * records whether the 32-bit operand at operand_at is the same in all of them. */
+static void find_in_code(const char *pattern, int operand_at, CodeHits *hits) {
+    IMAGE_DOS_HEADER *dos;
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_SECTION_HEADER *section;
+    int i;
+    memset(hits, 0, sizeof(*hits));
+    hits->operands_agree = 1;
+    game_image_range();
+    if (g_game_end <= g_game_base) {
+        return;
+    }
+    dos = (IMAGE_DOS_HEADER *)g_game_base;
+    nt = (IMAGE_NT_HEADERS *)(g_game_base + (uintptr_t)dos->e_lfanew);
+    section = IMAGE_FIRST_SECTION(nt);
+    for (i = 0; i < nt->FileHeader.NumberOfSections; i++, section++) {
+        const uint8_t *data;
+        size_t size = section->Misc.VirtualSize;
+        size_t at = 0;
+        if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE) || size == 0) {
+            continue;
+        }
+        data = (const uint8_t *)(g_game_base + section->VirtualAddress);
+        if (!range_readable((uintptr_t)data, size)) {
+            continue;
+        }
+        for (;;) {
+            long found = code_find(data, size, pattern, at);
+            uint32_t operand = 0;
+            if (found < 0) {
+                break;
+            }
+            if (operand_at >= 0) {
+                memcpy(&operand, data + found + operand_at, sizeof(operand));
+            }
+            if (hits->count == 0) {
+                hits->first = (uintptr_t)(data + found);
+                hits->operand = operand;
+            } else if (operand != hits->operand) {
+                hits->operands_agree = 0;
+            }
+            hits->count++;
+            at = (size_t)found + 1;
+        }
+    }
+}
+
+static void find_code_sites(void) {
+    CodeHits hits;
+    char line[160];
+    g_code_scanned = 1;
+    find_in_code(SIG_TRIGGER_ICONS, -1, &hits);
+    if (hits.count == 1) {
+        g_icon_branch = hits.first + SIG_TRIGGER_ICONS_BRANCH;
+        snprintf(line, sizeof(line), "trigger icon branch at=%08lX", (unsigned long)g_icon_branch);
+    } else {
+        snprintf(line, sizeof(line), "trigger icon branch not found (matches=%d), icons stay as the game draws them",
+                 hits.count);
+    }
+    log_line(line);
+    find_in_code(SIG_PAD_GET_SETTING, -1, &hits);
+    if (hits.count != 1) {
+        snprintf(line, sizeof(line), "pad setting accessor not found (matches=%d), using the memory scan", hits.count);
+        log_line(line);
+        return;
+    }
+    find_in_code(SIG_PAD_EXT, SIG_PAD_EXT_GLOBAL, &hits);
+    if (hits.count == 0 || !hits.operands_agree || !pointer_in_game_image(hits.operand)) {
+        snprintf(line, sizeof(line), "pad singleton not found (matches=%d), using the memory scan", hits.count);
+        log_line(line);
+        return;
+    }
+    g_pad_ext_global = hits.operand;
+    snprintf(line, sizeof(line), "pad singleton pointer at=%08lX", (unsigned long)g_pad_ext_global);
+    log_line(line);
+}
+
+static void apply_trigger_icons(const PadConfig *cfg) {
+    uint8_t want = cfg->enabled && cfg->hide_trigger_icons ? TRIGGER_ICONS_HIDE : TRIGGER_ICONS_SHOW;
+    uint8_t now = 0;
+    DWORD old_protect;
+    if (!g_icon_branch || g_icon_state == (int)want) {
+        return;
+    }
+    if (!safe_copy(g_icon_branch, &now, sizeof(now)) || (now != TRIGGER_ICONS_SHOW && now != TRIGGER_ICONS_HIDE)) {
+        log_line("trigger icon branch changed under the addon, leaving it alone");
+        g_icon_branch = 0;
+        return;
+    }
+    if (now != want) {
+        if (!VirtualProtect((void *)g_icon_branch, 1, PAGE_EXECUTE_READWRITE, &old_protect)) {
+            log_line("could not unprotect the trigger icon branch");
+            g_icon_branch = 0;
+            return;
+        }
+        *(volatile uint8_t *)g_icon_branch = want;
+        VirtualProtect((void *)g_icon_branch, 1, old_protect, &old_protect);
+        FlushInstructionCache(GetCurrentProcess(), (void *)g_icon_branch, 1);
+    }
+    g_icon_state = want;
+    log_line(want == TRIGGER_ICONS_HIDE ? "trigger shortcut icons hidden" : "trigger shortcut icons shown");
 }
 
 static int object_looks_like_key(uintptr_t object, const KeyLayout *layout) {
@@ -629,11 +772,46 @@ static int already_have_pad(uintptr_t setting) {
     return 0;
 }
 
+static int find_pad_direct(void) {
+    uint32_t pad_ext = 0;
+    uintptr_t setting_addr;
+    uint32_t setting[PAD_SETTING_COUNT];
+    char line[128];
+    if (!g_pad_ext_global || !safe_copy(g_pad_ext_global, &pad_ext, sizeof(pad_ext)) || pad_ext < 0x10000u) {
+        return 0;
+    }
+    setting_addr = (uintptr_t)pad_ext + PAD_INFO_OFFSET + PAD_SETTING_OFFSET;
+    if (!safe_copy(setting_addr, setting, sizeof(setting)) || !pad_setting_matches(setting, &g_masks) ||
+        !region_private_writable(setting_addr, sizeof(setting))) {
+        if (!g_logged_pad_direct) {
+            snprintf(line, sizeof(line), "pad setting table at=%08lX did not match, using the memory scan",
+                     (unsigned long)setting_addr);
+            log_line(line);
+            g_logged_pad_direct = 1;
+        }
+        return 0;
+    }
+    if (!already_have_pad(setting_addr)) {
+        g_pads[g_pad_count].setting = setting_addr;
+        memcpy(g_pads[g_pad_count].original, setting, sizeof(setting));
+        memset(g_pads[g_pad_count].wrote, 0, sizeof(g_pads[g_pad_count].wrote));
+        g_pad_count++;
+        snprintf(line, sizeof(line), "pad setting table at=%08lX read from the pad singleton",
+                 (unsigned long)setting_addr);
+        log_line(line);
+    }
+    g_pad_done = 1;
+    return 1;
+}
+
 static void scan_pad_tables(void) {
     uintptr_t limit = scan_limit();
     DWORD started = GetTickCount();
     size_t bytes = PAD_SETTING_COUNT * sizeof(uint32_t);
     if (!g_masks_ready || g_pad_done || g_pad_count >= MAX_PAD_TABLES) {
+        return;
+    }
+    if (find_pad_direct()) {
         return;
     }
     if (!g_pad_addr) {
@@ -925,6 +1103,10 @@ void gamehook_tick(void) {
     }
     EnterCriticalSection(&g_lock);
     cfg = g_cfg;
+    if (!g_code_scanned) {
+        find_code_sites();
+    }
+    apply_trigger_icons(&cfg);
     discover();
     if (g_masks_ready) {
         char line[220];
@@ -999,6 +1181,7 @@ void gamehook_set_config(const PadConfig *cfg) {
     }
     EnterCriticalSection(&g_lock);
     g_cfg = *cfg;
+    apply_trigger_icons(&g_cfg);
     if (g_masks_ready) {
         apply_all(&g_cfg);
     }
@@ -1083,5 +1266,13 @@ void gamehook_stop(void) {
         WaitForSingleObject(g_thread, 1000);
         CloseHandle(g_thread);
         g_thread = NULL;
+    }
+    if (g_lock_ready) {
+        PadConfig off;
+        EnterCriticalSection(&g_lock);
+        off = g_cfg;
+        off.enabled = 0;
+        apply_trigger_icons(&off);
+        LeaveCriticalSection(&g_lock);
     }
 }

@@ -1,4 +1,5 @@
 #include "../src/capture.h"
+#include "../src/codesig.h"
 #include "../src/config.h"
 #include "../src/inputsplit.h"
 #include "../src/keytable.h"
@@ -102,6 +103,30 @@ int main(void) {
                strcmp(pad_option_key(OPT_PALETTE_CHORDS), "PaletteChords") == 0 &&
                pad_option_hint(OPT_PALETTE_CHORDS)[0] != 0,
            "palette chords for custom skills start on");
+    expect(cfg.hide_trigger_icons == 1 && pad_option_get(&cfg, OPT_HIDE_TRIGGER_ICONS) == 1 &&
+               strcmp(pad_option_key(OPT_HIDE_TRIGGER_ICONS), "HideTriggerIcons") == 0 &&
+               pad_option_default(OPT_HIDE_TRIGGER_ICONS) == 1,
+           "trigger shortcut icons start hidden");
+    {
+        /* Bytes from the PC client's uGUIActionPalette guide update. */
+        static const uint8_t code[] = {0x90, 0x90, 0xA1, 0xA0, 0x44, 0x20, 0x02, 0x8B, 0x8F, 0x20, 0x0A, 0x00,
+                                       0x00, 0x80, 0xB8, 0xD7, 0x4A, 0x00, 0x00, 0x00, 0x74, 0x1E, 0x85, 0xC9,
+                                       0x74, 0x07, 0x6A, 0x00, 0xE8, 0x04, 0xD5, 0x85, 0x00};
+        static const uint8_t pad_ext[] = {0x8B, 0x0D, 0xB4, 0x45, 0x20, 0x02, 0x8D, 0x89, 0x78, 0x10, 0x00, 0x00,
+                                          0xE8, 0x8B, 0x0D, 0xB4, 0x45, 0x20, 0x02, 0x8D, 0x89, 0x78, 0x10, 0x00,
+                                          0x00, 0xE8};
+        size_t at = 0;
+        expect(code_find_unique(code, sizeof(code), SIG_TRIGGER_ICONS, &at) && at == 2 &&
+                   code[at + SIG_TRIGGER_ICONS_BRANCH] == TRIGGER_ICONS_SHOW,
+               "the trigger icon signature lands on the palette-held branch");
+        expect(code_find(code, sizeof(code) - 8, SIG_TRIGGER_ICONS, 0) < 0, "a cut-off signature does not match");
+        expect(code_find(pad_ext, sizeof(pad_ext), SIG_PAD_EXT, 0) == 0 &&
+                   code_find(pad_ext, sizeof(pad_ext), SIG_PAD_EXT, 1) == 13 &&
+                   !code_find_unique(pad_ext, sizeof(pad_ext), SIG_PAD_EXT, NULL),
+               "repeated signatures are found in order and are not unique");
+        expect(code_find(code, sizeof(code), "GG 00", 0) < 0 && code_find(code, sizeof(code), "?? 90", 0) < 0,
+               "malformed and leading-wildcard patterns match nothing");
+    }
     {
         PadConfig chords;
         PadBind effective;
@@ -273,6 +298,10 @@ int main(void) {
         cfg.palette_chords = 0;
         expect(pad_config_save(path, &cfg) && pad_config_load(path, &loaded) && loaded.palette_chords == 0,
                "palette chords can be saved off");
+        expect(loaded.hide_trigger_icons == 1, "hidden trigger icons save by default");
+        cfg.hide_trigger_icons = 0;
+        expect(pad_config_save(path, &cfg) && pad_config_load(path, &loaded) && loaded.hide_trigger_icons == 0,
+               "trigger icons can be saved shown");
     }
 
     {

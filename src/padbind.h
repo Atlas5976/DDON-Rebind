@@ -11,12 +11,13 @@ extern "C" {
 #define PAD_TAB_COUNT 5
 #define PAD_TAB_MENUS 3
 #define PAD_TAB_OPTIONS 4
-#define PAD_OPT_COUNT 1
+#define PAD_OPT_COUNT 2
 #define PAD_BTN_COUNT 16
 #define PAD_CHORD_ALT 2
 
 enum {
-    OPT_PALETTE_CHORDS = 0
+    OPT_PALETTE_CHORDS = 0,
+    OPT_HIDE_TRIGGER_ICONS
 };
 
 enum {
@@ -121,6 +122,7 @@ typedef struct PadConfig {
     int enabled;
     int trigger_threshold;
     int palette_chords;
+    int hide_trigger_icons;
     PadBind bind[PAD_ACT_COUNT];
 } PadConfig;
 

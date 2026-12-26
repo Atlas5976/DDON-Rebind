@@ -55,6 +55,10 @@ static const OptionInfo k_options[PAD_OPT_COUNT] = {
     {"PaletteChords", "Palette chords for custom skills",
      "Custom skills 1 and 2 use the Left Palette button as part of their chord, and custom skills 3 and 4 use the "
      "Right Palette button, matching the base game.",
+     1},
+    {"HideTriggerIcons", "Hide trigger shortcut icons",
+     "Hides the multi shortcut and simple communication icons beside LT and RT on the controller HUD. Turn off to "
+     "show them again when no palette is held, as the base game does.",
      1}
 };
 
@@ -463,6 +467,8 @@ int pad_option_get(const PadConfig *cfg, int option) {
     switch (option) {
     case OPT_PALETTE_CHORDS:
         return cfg->palette_chords;
+    case OPT_HIDE_TRIGGER_ICONS:
+        return cfg->hide_trigger_icons;
     default:
         return 0;
     }
@@ -475,6 +481,9 @@ void pad_option_set(PadConfig *cfg, int option, int value) {
     switch (option) {
     case OPT_PALETTE_CHORDS:
         cfg->palette_chords = value ? 1 : 0;
+        break;
+    case OPT_HIDE_TRIGGER_ICONS:
+        cfg->hide_trigger_icons = value ? 1 : 0;
         break;
     default:
         break;
