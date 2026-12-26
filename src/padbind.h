@@ -164,6 +164,7 @@ const char *pad_button_key(int button);
 const char *pad_button_label(int button);
 int pad_button_from_key(const char *key);
 int pad_button_is_modifier(int button);
+uint16_t pad_modifier_bits(void);
 uint16_t pad_button_bit(int button);
 uint16_t pad_xinput_mask(int button);
 

@@ -503,7 +503,7 @@ int pad_palette_action(int action) {
     }
 }
 
-static uint16_t modifier_bits(void) {
+uint16_t pad_modifier_bits(void) {
     uint16_t bits = 0;
     int button;
     for (button = 0; button < PAD_BTN_COUNT; button++) {
@@ -526,7 +526,7 @@ uint16_t pad_palette_buttons(const PadConfig *cfg, int palette_action) {
         chord = fallback.chord[0];
     }
     /* The game only chords through modifier buttons, so a palette on a face button cannot lead a chord. */
-    if (chord.buttons == 0 || (chord.buttons & (uint16_t)~modifier_bits()) != 0) {
+    if (chord.buttons == 0 || (chord.buttons & (uint16_t)~pad_modifier_bits()) != 0) {
         return 0;
     }
     return chord.buttons;
@@ -555,7 +555,7 @@ int pad_effective_bind(const PadConfig *cfg, int action, uint16_t default_face, 
         return !pad_chord_is_keep(bind->chord[0]);
     }
     if (pad_chord_is_keep(bind->chord[0])) {
-        uint16_t face = (uint16_t)(default_face & (uint16_t)~modifier_bits());
+        uint16_t face = (uint16_t)(default_face & (uint16_t)~pad_modifier_bits());
         if (palette_is_shipped(cfg, palette_action) || face == 0) {
             return 0;
         }
@@ -568,7 +568,7 @@ int pad_effective_bind(const PadConfig *cfg, int action, uint16_t default_face, 
         if (bind->chord[i].buttons == 0 || pad_chord_is_keep(bind->chord[i])) {
             continue;
         }
-        face = (uint16_t)(bind->chord[i].buttons & (uint16_t)~modifier_bits());
+        face = (uint16_t)(bind->chord[i].buttons & (uint16_t)~pad_modifier_bits());
         if (face != 0) {
             out->chord[i].buttons = (uint16_t)(face | palette);
         }

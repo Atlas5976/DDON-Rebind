@@ -55,6 +55,8 @@ int key_restore_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *la
 int pad_setting_matches(const uint32_t *setting, const KeyMasks *masks);
 int pad_setting_apply(uint32_t *setting, const KeyMasks *masks, const PadConfig *cfg, const uint32_t *original);
 uint32_t pad_chord_mask(PadChord chord, const KeyMasks *masks);
+/* The buttons a pad setting mask names, the inverse of pad_chord_mask. */
+uint16_t pad_mask_buttons(uint32_t mask, const KeyMasks *masks);
 uint16_t pad_chord_flags(PadChord chord, const KeyMasks *masks, int second);
 
 #ifdef __cplusplus

@@ -124,6 +124,42 @@ extern "C" {
 #define SIG_MESSAGE_BY_KEY "56 8B 74 24 08 85 F6 75 09 B8 ?? ?? ?? ?? 5E C2 08 00 FF 74 24 0C 8B CE E8"
 #define SIG_MESSAGE_BY_KEY_INDEX 0x19
 
+/* Scroll list: lets go of every display slot so none still points at a row.
+ * setKeyListItems refreshes the slots before it lays them out again, so a
+ * list that loses rows must release them first. */
+#define SIG_LIST_RELEASE_SLOTS                                                                                     \
+    "56 8B F1 33 C9 39 8E CC 00 00 00 76 ?? 8D 49 00 8B 86 D8 00 00 00 8B 04 88 85 C0 74 ?? C7 40 04 00 00 00 00 " \
+    "66 C7 40 19 00 00"
+#define KC_KEY_SCROLL 0x2380u
+
+/* cMenuKeyConfig::onKeyListSubMenu opens the row pop-up (Set to blank keys,
+ * Revert, Restore Default Settings) and moves the menu to its pop-up state. */
+#define SIG_KC_SUB_MENU                                                                                            \
+    "8B 35 ?? ?? ?? ?? 81 C6 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? 55 8B CE C7 46 04 00 00 00 00 E8 ?? ?? ?? ?? 8A 44 " \
+    "24 13 88 46 7C 8B 44 24 14 88 5E 7D C7 86 80 00 00 00 FF FF FF FF 6A 01 8B CD C7 40 88 09 00 00 00 E8"
+#define SIG_KC_SUB_MENU_GLOBAL 2
+#define SIG_KC_SUB_MENU_POPUP 8
+#define SIG_KC_SUB_MENU_RESET 15
+#define SIG_KC_SUB_MENU_OPEN 30
+#define SIG_KC_SUB_MENU_STATE_DISP 64
+#define SIG_KC_SUB_MENU_STATE 65
+#define SIG_KC_SUB_MENU_LOCK 70
+#define KC_POPUP_STATE 0x04u
+#define KC_POPUP_KEY_ROW 0x7Cu
+#define KC_POPUP_CAN_BLANK 0x7Du
+#define KC_POPUP_CHOICE 0x80u
+
+/* The menu's pop-up state once a row command is chosen: applies it to the
+ * client's own key data. */
+#define SIG_KC_SUB_MENU_DONE                                                                                       \
+    "8B 0D ?? ?? ?? ?? 8D 89 ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 0F 84 ?? ?? ?? ?? C7 43 04 02 00 00 00 83 F8 01 0F " \
+    "85 ?? ?? ?? ?? 8B CD E8 ?? ?? ?? ?? 8B CD 89 44 24 10 E8"
+#define SIG_KC_SUB_MENU_DONE_HOOK 41
+#define SIG_KC_SUB_MENU_DONE_HOOK_LEN 7
+#define SIG_KC_SUB_MENU_DONE_CALL 44
+#define SIG_KC_SUB_MENU_DONE_EXIT 267
+#define SIG_KC_SUB_MENU_DONE_EXIT_BYTES "33 C0 5F 5E 5D 5B 83 C4 20 C3"
+
 long code_find(const uint8_t *data, size_t size, const char *pattern, size_t start);
 int code_find_unique(const uint8_t *data, size_t size, const char *pattern, size_t *offset);
 

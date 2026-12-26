@@ -81,17 +81,6 @@ int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type
     return pad_bind_query(&bind, get_type, now, before, trigger_threshold);
 }
 
-static uint16_t modifier_bits(void) {
-    uint16_t bits = 0;
-    int button;
-    for (button = 0; button < PAD_BTN_COUNT; button++) {
-        if (pad_button_is_modifier(button)) {
-            bits |= pad_button_bit(button);
-        }
-    }
-    return bits;
-}
-
 void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *masks, const KeyEntrySnap *original) {
     int action;
     if (!table) {
@@ -140,7 +129,7 @@ void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *
  * other modifiers are up, so X also fires while RT+X is pressed. A chord is
  * set aside when a longer chord on the same button is fully held. */
 int chord_table_shadowed(const ChordTable *table, int kb, uint16_t held) {
-    uint16_t modifiers = modifier_bits();
+    uint16_t modifiers = pad_modifier_bits();
     int active = 0;
     int i;
     if (!table || !table->ready || kb < 0 || kb >= KEY_TABLE_LEN || table->group[kb] == CHORD_GROUP_NONE) {

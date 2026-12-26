@@ -31,6 +31,10 @@
 #define KC_MESSAGE_PRESS_KEY 12u
 #define KC_MESSAGE_BLANK_KEYS 14u
 #define KC_TITLE_KEY "kc_title_en"
+#define SUB_MENU_KEY "msg_SUB_MENU_KEYCONFIG_CHANGE_BLANK"
+#define SUB_MENU_MESSAGE_BLANK 59u
+#define SUB_MENU_MESSAGE_REVERT 60u
+#define SUB_MENU_MESSAGE_DEFAULT 61u
 #define VOCATION_ROWS_SHOWN 6u
 
 #define CAT_JOB 1
@@ -41,6 +45,10 @@
 #define KEY_OPTION_OFF 0xFFFEu
 #define KEY_OPTION_ON 0xFFFDu
 #define CAPTURE_IDLE_MS 300u
+/* Pixel size for words drawn in a key cell or on the window's buttons; the
+ * client sizes those for one or two icons. */
+#define SMALL_TEXT "<SIZE 14>"
+#define SMALL_TEXT_END "</SIZE>"
 
 typedef struct NativeObject {
     const void *const *vtable;
@@ -57,6 +65,10 @@ typedef void(THISCALL *SetVisibleFn)(uint32_t pulldown, uint32_t count);
 typedef void(THISCALL *SetTextFn)(uint32_t message, const char *text, uint32_t length);
 typedef int32_t(THISCALL *MessageIndexFn)(uint32_t gmd, const char *key);
 typedef void(THISCALL *OnCloseFn)(uint32_t handler, uint32_t gui);
+typedef void(THISCALL *ListReleaseFn)(uint32_t list);
+typedef void(THISCALL *PopupResetFn)(uint32_t popup);
+typedef void(THISCALL *PopupOpenFn)(uint32_t popup, uint32_t gui);
+typedef void(THISCALL *GuiLockFn)(uint32_t gui, uint32_t locked);
 
 typedef struct UndoRecord {
     int valid;
@@ -82,8 +94,27 @@ enum {
     EDIT_RESET,
     EDIT_RESET_ALL,
     EDIT_BLANK_ALL,
-    EDIT_UNDO
+    EDIT_UNDO,
+    EDIT_REVERT
 };
+
+/* Row pop-up entries, in the order the client lists them. */
+enum {
+    SUB_MENU_BLANK = 0,
+    SUB_MENU_REVERT,
+    SUB_MENU_DEFAULT
+};
+
+enum {
+    MESSAGES_OTHER = 0,
+    MESSAGES_KEY_CONFIG,
+    MESSAGES_SUB_MENU
+};
+
+typedef struct MessageKind {
+    uint32_t gmd;
+    int kind;
+} MessageKind;
 
 static void (*g_log)(const char *line);
 static int g_ready;
@@ -101,20 +132,33 @@ static AddMessageFn g_add_message;
 static SetVisibleFn g_set_visible;
 static SetTextFn g_set_text;
 static MessageIndexFn g_message_index;
+static ListReleaseFn g_release_slots;
 static uint32_t g_pulldown_disp;
+
+static PopupResetFn g_popup_reset;
+static PopupOpenFn g_popup_open;
+static GuiLockFn g_gui_lock;
+static uint32_t g_popup_root;
+static uint32_t g_popup_offset;
+static int32_t g_menu_state_disp;
+static uint32_t g_menu_state_popup;
+static int g_sub_menu_ready;
+static int g_sub_cat;
+static int g_sub_row;
 
 static volatile uint8_t g_pending;
 static volatile uint32_t g_gui;
 static uint32_t g_menu;
 static int g_voc;
 static PadConfig g_view;
+static PadConfig g_opened;
+static int g_opened_ready;
 static UndoRecord g_undo[CAT_COUNT];
 static PadCapture g_capture;
 static uint32_t g_capture_gui;
 static DWORD g_capture_seen;
-static uint32_t g_kc_gmd;
-static uint32_t g_other_gmd[8];
-static unsigned g_other_next;
+static MessageKind g_message_kinds[12];
+static unsigned g_message_next;
 
 static NativeObject g_categories;
 static NativeObject g_keys;
@@ -162,21 +206,34 @@ static void reload_view(void) {
     }
 }
 
+static int shipped_bind(int action, PadBind *out) {
+    if (gamehook_default_bind(action, out)) {
+        return 1;
+    }
+    return pad_action_fallback(action, out) && !pad_chord_is_keep(out->chord[0]);
+}
+
+/* Custom skills only fire while their palette is held, so the palette leads
+ * the face button the client recorded. */
+static uint16_t with_palette(int action, uint16_t code) {
+    int palette_action = pad_palette_action(action);
+    uint16_t face = (uint16_t)(code & (uint16_t)~pad_modifier_bits());
+    uint16_t palette;
+    if (palette_action < 0 || face == 0) {
+        return code;
+    }
+    palette = pad_palette_buttons(&g_view, palette_action);
+    return palette ? (uint16_t)(face | palette) : code;
+}
+
 static uint16_t action_code(int action) {
     PadBind shipped;
     PadBind effective;
-    const PadBind *bind = &g_view.bind[action];
-    int have = gamehook_default_bind(action, &shipped);
-    if (!have) {
-        have = pad_action_fallback(action, &shipped) && !pad_chord_is_keep(shipped.chord[0]);
+    uint16_t code = shipped_bind(action, &shipped) ? shipped.chord[0].buttons : 0;
+    if (pad_effective_bind(&g_view, action, code, &effective) && !pad_chord_is_keep(effective.chord[0])) {
+        return effective.chord[0].buttons;
     }
-    if (pad_effective_bind(&g_view, action, have ? shipped.chord[0].buttons : 0, &effective)) {
-        return pad_chord_is_keep(effective.chord[0]) ? KEY_DEFAULT : effective.chord[0].buttons;
-    }
-    if (pad_chord_is_keep(bind->chord[0])) {
-        return have ? shipped.chord[0].buttons : KEY_DEFAULT;
-    }
-    return bind->chord[0].buttons;
+    return with_palette(action, code);
 }
 
 static uint16_t row_code(int cat, int row) {
@@ -201,16 +258,13 @@ static void format_code(uint16_t code, char *out, size_t size) {
     int pass;
     int button;
     out[0] = 0;
-    if (code == 0) {
+    if (code == 0 || code == KEY_DEFAULT) {
         lstrcpynA(out, "<ICON KB_BLANK>", (int)size);
         return;
     }
-    if (code == KEY_DEFAULT) {
-        lstrcpynA(out, "Default", (int)size);
-        return;
-    }
     if (code == KEY_OPTION_ON || code == KEY_OPTION_OFF) {
-        lstrcpynA(out, code == KEY_OPTION_ON ? "On" : "Off", (int)size);
+        lstrcpynA(out, code == KEY_OPTION_ON ? SMALL_TEXT "On" SMALL_TEXT_END : SMALL_TEXT "Off" SMALL_TEXT_END,
+                  (int)size);
         return;
     }
     /* Modifiers lead, the way the client writes Shift and Ctrl before a key. */
@@ -354,8 +408,13 @@ static void refresh_rows(uint32_t gui) {
     }
 }
 
+/* The client refreshes the list's display slots before it lays them out
+ * again, so a slot left on a row past the new end would read a freed row. */
 static void rebuild_rows(uint32_t gui) {
     reload_view();
+    if (g_release_slots) {
+        g_release_slots(gui + KC_KEY_SCROLL);
+    }
     g_set_keys(gui, &g_keys);
 }
 
@@ -435,6 +494,24 @@ static int apply_edit(PadConfig *cfg, void *ctx) {
             pad_profile_set(cfg, edit->undo->voc, edit->undo->action, &edit->undo->bind);
         }
         return 1;
+    case EDIT_REVERT:
+        if (!g_opened_ready) {
+            return 0;
+        }
+        if (edit->cat == CAT_OPTIONS) {
+            pad_option_set(cfg, edit->row, pad_option_get(&g_opened, edit->row));
+            return 1;
+        }
+        action = row_action(edit->cat, edit->row);
+        if (action < 0) {
+            return 0;
+        }
+        if (edit->voc > 0 && !pad_profile_overrides(&g_opened, edit->voc, action)) {
+            pad_profile_clear(cfg, edit->voc, action);
+        } else {
+            pad_profile_set(cfg, edit->voc, action, pad_profile_bind(&g_opened, edit->voc, action));
+        }
+        return 1;
     default:
         return 0;
     }
@@ -457,7 +534,7 @@ static int run_edit(int kind, int cat, int row, uint16_t code) {
     if (kind == EDIT_UNDO) {
         record = g_undo[cat];
         edit.undo = &record;
-    } else if ((kind == EDIT_SET || kind == EDIT_RESET) && pad_runtime_copy_config(&stored)) {
+    } else if ((kind == EDIT_SET || kind == EDIT_RESET || kind == EDIT_REVERT) && pad_runtime_copy_config(&stored)) {
         remember_undo(&stored, &edit, &record);
     } else {
         record.valid = 0;
@@ -539,16 +616,49 @@ static void THISCALL on_change_key(NativeObject *self, uint32_t gui, uint32_t ca
 
 static void THISCALL on_change_sort(NativeObject *self, uint32_t gui, uint32_t index) {
     char line[64];
+    int voc = index <= PAD_VOC_COUNT ? (int)index : 0;
     (void)self;
-    g_voc = index <= PAD_VOC_COUNT ? (int)index : 0;
+    if (voc == g_voc) {
+        return;
+    }
+    g_voc = voc;
     memset(g_undo, 0, sizeof(g_undo));
     snprintf(line, sizeof(line), "button config: showing %s", pad_voc_name(g_voc));
     log_text(line);
     rebuild_rows(gui);
 }
 
+/* Opens the client's row pop-up the way cMenuKeyConfig does; the choice
+ * comes back through sub_menu_done instead of the client's key data. */
+static int open_sub_menu(uint32_t gui, int cat, int row) {
+    uint32_t root;
+    uint32_t popup;
+    if (!g_sub_menu_ready || !g_menu || cat < 0 || cat >= CAT_COUNT || row < 0 || row >= row_count(cat)) {
+        return 0;
+    }
+    root = code_read_u32(g_popup_root);
+    if (!root) {
+        return 0;
+    }
+    popup = root + g_popup_offset;
+    g_sub_cat = cat;
+    g_sub_row = row;
+    g_popup_reset(popup);
+    *(volatile uint32_t *)(uintptr_t)(popup + KC_POPUP_STATE) = 0;
+    g_popup_open(popup, gui);
+    *(volatile uint8_t *)(uintptr_t)(popup + KC_POPUP_KEY_ROW) = 1;
+    *(volatile uint8_t *)(uintptr_t)(popup + KC_POPUP_CAN_BLANK) = 1;
+    *(volatile uint32_t *)(uintptr_t)(popup + KC_POPUP_CHOICE) = 0xFFFFFFFFu;
+    *(volatile uint32_t *)(uintptr_t)(g_menu + KC_MENU_HANDLER + (uint32_t)g_menu_state_disp) = g_menu_state_popup;
+    g_gui_lock(gui, 1);
+    return 1;
+}
+
 static void THISCALL on_key_sub_menu(NativeObject *self, uint32_t gui, uint32_t cat, uint32_t row) {
     (void)self;
+    if (open_sub_menu(gui, (int)cat, (int)row)) {
+        return;
+    }
     run_edit(EDIT_RESET, (int)cat, (int)row, 0);
     refresh_rows(gui);
 }
@@ -579,23 +689,54 @@ static int32_t __cdecl show_window(uint32_t menu, uint32_t gui) {
     g_menu = menu;
     g_voc = 0;
     memset(g_undo, 0, sizeof(g_undo));
-    reload_view();
+    g_opened_ready = pad_runtime_copy_config(&g_opened);
     g_set_categories(gui, &g_categories);
-    g_set_keys(gui, &g_keys);
+    rebuild_rows(gui);
     g_set_handler(gui, &g_handler);
     g_show(gui);
     log_text("button config: window open");
     return 1;
 }
 
-static void finish_input(uint32_t gui, int cat, uint32_t row, uint32_t original, int kind, uint16_t code) {
+static void commit_edit(uint32_t gui, int cat, uint32_t row, uint32_t original, int kind, uint16_t code) {
     uint32_t slot = (uint32_t)cat < KC_UNDO_CATEGORIES ? (uint32_t)cat : 0;
     if (run_edit(kind, cat, (int)row, code)) {
         reload_view();
         g_undo_push(gui + (KC_UNDO_SLOTS + slot) * KC_UNDO_SLOT_BYTES, original, row);
     }
     g_list_set_key(gui + KC_KEY_LIST, row, row_code(cat, (int)row));
+}
+
+static void finish_input(uint32_t gui, int cat, uint32_t row, uint32_t original, int kind, uint16_t code) {
+    commit_edit(gui, cat, row, original, kind, code);
     g_set_mode(gui, KC_MODE_LIST);
+    refresh_rows(gui);
+}
+
+static void __cdecl sub_menu_done(uint32_t gui) {
+    uint32_t root = code_read_u32(g_popup_root);
+    int32_t choice;
+    int cat = g_sub_cat;
+    int row = g_sub_row;
+    uint16_t before;
+    if (!root || row < 0 || row >= row_count(cat)) {
+        return;
+    }
+    choice = *(volatile int32_t *)(uintptr_t)(root + g_popup_offset + KC_POPUP_CHOICE);
+    before = row_code(cat, row);
+    switch (choice) {
+    case SUB_MENU_BLANK:
+        commit_edit(gui, cat, (uint32_t)row, before, EDIT_SET, cat == CAT_OPTIONS ? KEY_OPTION_OFF : 0);
+        break;
+    case SUB_MENU_REVERT:
+        commit_edit(gui, cat, (uint32_t)row, before, EDIT_REVERT, 0);
+        break;
+    case SUB_MENU_DEFAULT:
+        commit_edit(gui, cat, (uint32_t)row, before, EDIT_RESET, 0);
+        break;
+    default:
+        return;
+    }
     refresh_rows(gui);
 }
 
@@ -676,56 +817,72 @@ static void __cdecl job_changed(uint32_t job) {
     }
 }
 
-static int is_key_config_messages(uint32_t gmd) {
+static int message_kind(uint32_t gmd) {
     unsigned i;
+    int kind = MESSAGES_OTHER;
     if (!gmd) {
-        return 0;
+        return MESSAGES_OTHER;
     }
-    if (gmd == g_kc_gmd) {
-        return 1;
-    }
-    for (i = 0; i < sizeof(g_other_gmd) / sizeof(g_other_gmd[0]); i++) {
-        if (g_other_gmd[i] == gmd) {
-            return 0;
+    for (i = 0; i < sizeof(g_message_kinds) / sizeof(g_message_kinds[0]); i++) {
+        if (g_message_kinds[i].gmd == gmd) {
+            return g_message_kinds[i].kind;
         }
     }
-    if (g_message_index && g_message_index(gmd, KC_TITLE_KEY) >= 0) {
-        g_kc_gmd = gmd;
-        return 1;
+    if (g_message_index) {
+        if (g_message_index(gmd, KC_TITLE_KEY) >= 0) {
+            kind = MESSAGES_KEY_CONFIG;
+        } else if (g_message_index(gmd, SUB_MENU_KEY) >= 0) {
+            kind = MESSAGES_SUB_MENU;
+        }
     }
-    g_other_gmd[g_other_next++ % (sizeof(g_other_gmd) / sizeof(g_other_gmd[0]))] = gmd;
-    return 0;
+    i = g_message_next++ % (sizeof(g_message_kinds) / sizeof(g_message_kinds[0]));
+    g_message_kinds[i].gmd = gmd;
+    g_message_kinds[i].kind = kind;
+    return kind;
+}
+
+static const char *sub_menu_message(uint32_t index) {
+    switch (index) {
+    case SUB_MENU_MESSAGE_BLANK:
+        return "Unbind";
+    case SUB_MENU_MESSAGE_REVERT:
+        return "Revert";
+    case SUB_MENU_MESSAGE_DEFAULT:
+        return "Reset to Default";
+    default:
+        return NULL;
+    }
 }
 
 const char *buttonconfig_message(uint32_t gmd, uint32_t index) {
-    const char *text = NULL;
+    int kind;
     if (!g_pending && !g_gui) {
+        return NULL;
+    }
+    kind = message_kind(gmd);
+    if (kind == MESSAGES_SUB_MENU) {
+        return sub_menu_message(index);
+    }
+    if (kind != MESSAGES_KEY_CONFIG) {
         return NULL;
     }
     switch (index) {
     case KC_MESSAGE_TITLE:
     case KC_MESSAGE_TITLE_JP:
-        text = "Button Config";
-        break;
+        return "Button Config";
     case KC_MESSAGE_DEFAULT_KEYS:
-        text = "Default Buttons";
-        break;
+        return SMALL_TEXT "Default Buttons" SMALL_TEXT_END;
     case KC_MESSAGE_FIXED_KEY:
-        text = "This button can't be changed";
-        break;
+        return "This button can't be changed";
     case KC_MESSAGE_MODIFIER_NOTE:
-        text = "Hold a shoulder button, trigger or stick button with another button to bind a combination.";
-        break;
+        return "Hold a shoulder button, trigger or stick button with another button to bind a combination.";
     case KC_MESSAGE_PRESS_KEY:
-        text = "Press the button or combination to set. Esc cancels, Delete clears.";
-        break;
+        return "Press the button or combination to set. Esc cancels, Delete clears.";
     case KC_MESSAGE_BLANK_KEYS:
-        text = "Blank Buttons";
-        break;
+        return SMALL_TEXT "Blank Buttons" SMALL_TEXT_END;
     default:
         return NULL;
     }
-    return is_key_config_messages(gmd) ? text : NULL;
 }
 
 int buttonconfig_begin(void) {
@@ -733,8 +890,7 @@ int buttonconfig_begin(void) {
         return 0;
     }
     g_gui = 0;
-    g_kc_gmd = 0;
-    memset(g_other_gmd, 0, sizeof(g_other_gmd));
+    memset(g_message_kinds, 0, sizeof(g_message_kinds));
     g_pending = 1;
     log_text("button config: opening the Key Config window for the controller");
     return 1;
@@ -878,6 +1034,63 @@ static int hook_set_job(uintptr_t hit) {
     return code_finish_stub(&stub) && code_patch_jmp(site, SIG_SET_JOB_HOOK_LEN, (uint32_t)(uintptr_t)code);
 }
 
+/* sub_menu_done(gui) takes the row pop-up's choice for our window and skips
+ * the client's own key data; ebp holds the window. */
+static int hook_sub_menu_done(uintptr_t hit) {
+    static const uint8_t cmp_ebp[] = {0x3B, 0x2D};
+    static const uint8_t push_ebp[] = {0x55};
+    static const uint8_t pop_arg[] = {0x83, 0xC4, 0x04};
+    static const uint8_t mov_ecx_ebp[] = {0x8B, 0xCD};
+    uintptr_t site = hit + SIG_KC_SUB_MENU_DONE_HOOK;
+    uintptr_t exit = hit + SIG_KC_SUB_MENU_DONE_EXIT;
+    uint32_t original = call_target(hit, SIG_KC_SUB_MENU_DONE_CALL);
+    uint8_t *code;
+    X86Stub stub;
+    size_t to_original;
+    if (!code_readable(exit, 10) || code_find((const uint8_t *)exit, 10, SIG_KC_SUB_MENU_DONE_EXIT_BYTES, 0) != 0) {
+        return 0;
+    }
+    code = code_stub_space(64);
+    if (!code) {
+        return 0;
+    }
+    x86_init(&stub, code, 64, (uint32_t)(uintptr_t)code);
+    x86_bytes(&stub, cmp_ebp, sizeof(cmp_ebp));
+    x86_u32(&stub, (uint32_t)(uintptr_t)&g_gui);
+    to_original = x86_jcc_forward(&stub, X86_JNE);
+    x86_bytes(&stub, push_ebp, sizeof(push_ebp));
+    x86_call(&stub, (uint32_t)(uintptr_t)sub_menu_done);
+    x86_bytes(&stub, pop_arg, sizeof(pop_arg));
+    x86_jmp(&stub, (uint32_t)exit);
+    x86_bind(&stub, to_original);
+    x86_bytes(&stub, mov_ecx_ebp, sizeof(mov_ecx_ebp));
+    x86_call(&stub, original);
+    x86_jmp(&stub, (uint32_t)(site + SIG_KC_SUB_MENU_DONE_HOOK_LEN));
+    return code_finish_stub(&stub) && code_patch_jmp(site, SIG_KC_SUB_MENU_DONE_HOOK_LEN, (uint32_t)(uintptr_t)code);
+}
+
+static void install_sub_menu(void) {
+    uintptr_t open = 0;
+    uintptr_t done = 0;
+    if (!find_one("key config row menu", SIG_KC_SUB_MENU, &open) ||
+        !find_one("key config row menu choice", SIG_KC_SUB_MENU_DONE, &done)) {
+        log_text("button config: the row menu button resets the row instead");
+        return;
+    }
+    g_popup_root = *(const uint32_t *)(open + SIG_KC_SUB_MENU_GLOBAL);
+    g_popup_offset = *(const uint32_t *)(open + SIG_KC_SUB_MENU_POPUP);
+    g_popup_reset = (PopupResetFn)(uintptr_t)call_target(open, SIG_KC_SUB_MENU_RESET);
+    g_popup_open = (PopupOpenFn)(uintptr_t)call_target(open, SIG_KC_SUB_MENU_OPEN);
+    g_gui_lock = (GuiLockFn)(uintptr_t)call_target(open, SIG_KC_SUB_MENU_LOCK);
+    g_menu_state_disp = (int8_t)*(const uint8_t *)(open + SIG_KC_SUB_MENU_STATE_DISP);
+    g_menu_state_popup = *(const uint32_t *)(open + SIG_KC_SUB_MENU_STATE);
+    if (!hook_sub_menu_done(done)) {
+        log_text("button config: could not hook the row menu, the row menu button resets the row instead");
+        return;
+    }
+    g_sub_menu_ready = 1;
+}
+
 void buttonconfig_install(void (*log)(const char *line)) {
     uintptr_t show = 0;
     uintptr_t move = 0;
@@ -888,6 +1101,7 @@ void buttonconfig_install(void (*log)(const char *line)) {
     uintptr_t refresh = 0;
     uintptr_t job = 0;
     uintptr_t by_key = 0;
+    uintptr_t release = 0;
     char line[160];
     g_log = log;
     if (g_ready) {
@@ -913,6 +1127,9 @@ void buttonconfig_install(void (*log)(const char *line)) {
     if (find_one("message key lookup", SIG_MESSAGE_BY_KEY, &by_key)) {
         g_message_index = (MessageIndexFn)(uintptr_t)call_target(by_key, SIG_MESSAGE_BY_KEY_INDEX);
     }
+    if (find_one("list slot release", SIG_LIST_RELEASE_SLOTS, &release)) {
+        g_release_slots = (ListReleaseFn)release;
+    }
     g_is_showable = (GuiTestFn)(uintptr_t)call_target(show, SIG_KC_SHOW_IS_SHOWABLE);
     g_set_categories = (GuiObjectFn)(uintptr_t)call_target(show, SIG_KC_SHOW_SET_CATEGORIES);
     g_set_keys = (GuiObjectFn)(uintptr_t)call_target(show, SIG_KC_SHOW_SET_KEYS);
@@ -930,6 +1147,7 @@ void buttonconfig_install(void (*log)(const char *line)) {
         log_text("button config: could not hook the Key Config window");
         return;
     }
+    install_sub_menu();
     g_ready = 1;
     snprintf(line, sizeof(line), "button config: Key Config window hooked (show=%08lX input=%08lX row=%08lX)",
              (unsigned long)show, (unsigned long)move, (unsigned long)row);

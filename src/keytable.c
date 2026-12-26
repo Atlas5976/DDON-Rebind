@@ -235,6 +235,21 @@ uint32_t pad_chord_mask(PadChord chord, const KeyMasks *masks) {
     return mask;
 }
 
+uint16_t pad_mask_buttons(uint32_t mask, const KeyMasks *masks) {
+    int button;
+    uint16_t buttons = 0;
+    if (!masks || !mask) {
+        return 0;
+    }
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        uint32_t bits = masks->button[button];
+        if (bits && (mask & bits) == bits) {
+            buttons |= pad_button_bit(button);
+        }
+    }
+    return buttons;
+}
+
 uint16_t pad_chord_flags(PadChord chord, const KeyMasks *masks, int second) {
     int button;
     uint16_t flags;

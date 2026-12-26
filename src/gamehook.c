@@ -774,6 +774,14 @@ static void publish_snapshot(void) {
                     default_ready[action] =
                         (uint8_t)key_snap_bind(&g_tables[0].original[kb], &g_masks, &defaults[action]);
                 }
+                if (!default_ready[action] && g_pad_count > 0) {
+                    int slot = pad_action_pad_slot_at(action, 0);
+                    if (slot >= 0 && slot < PAD_SETTING_COUNT) {
+                        memset(&defaults[action], 0, sizeof(defaults[action]));
+                        defaults[action].chord[0].buttons = pad_mask_buttons(g_pads[0].original[slot], &g_masks);
+                        default_ready[action] = defaults[action].chord[0].buttons != 0;
+                    }
+                }
             }
         } else {
             memset(&chords, 0, sizeof(chords));
