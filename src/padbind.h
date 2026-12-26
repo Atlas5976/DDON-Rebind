@@ -118,12 +118,18 @@ typedef struct PadState {
     int16_t ry;
 } PadState;
 
+/* Vocation ids follow the client's job enum: 1 Fighter .. 11 High Scepter.
+ * Profile 0 is the shared binding set every vocation inherits. */
+#define PAD_VOC_COUNT 11
+
 typedef struct PadConfig {
     int enabled;
     int trigger_threshold;
     int palette_chords;
     int hide_trigger_icons;
     PadBind bind[PAD_ACT_COUNT];
+    uint8_t voc_set[PAD_VOC_COUNT][PAD_ACT_COUNT];
+    PadBind voc_bind[PAD_VOC_COUNT][PAD_ACT_COUNT];
 } PadConfig;
 
 void pad_config_defaults(PadConfig *cfg);
@@ -169,6 +175,26 @@ void pad_bind_format(const PadBind *bind, char *out, int out_size);
 int pad_chord_down(PadChord chord, const PadState *state, int trigger_threshold);
 int pad_bind_down(const PadBind *bind, const PadState *state, int trigger_threshold);
 uint16_t pad_state_bits(const PadState *state, int trigger_threshold);
+
+int pad_action_fallback(int action, PadBind *out);
+
+const char *pad_voc_name(int voc);
+const char *pad_voc_key(int voc);
+const char *pad_voc_abbrev(int voc);
+int pad_voc_from_key(const char *key);
+/* Label the vocation gives a job-tab action, or NULL when it has no use for it. */
+const char *pad_voc_action_label(int voc, int action);
+/* Fills actions with the job-tab rows for a vocation; voc 0 lists them all. */
+int pad_voc_job_actions(int voc, int *actions, int max);
+/* Game-style label naming every vocation that uses a job-tab action. With
+ * tagged set, vocation abbreviations carry the client's COL colour tags. */
+void pad_voc_combined_label(int action, int tagged, char *out, int out_size);
+const PadBind *pad_profile_bind(const PadConfig *cfg, int voc, int action);
+int pad_profile_overrides(const PadConfig *cfg, int voc, int action);
+void pad_profile_set(PadConfig *cfg, int voc, int action, const PadBind *bind);
+void pad_profile_clear(PadConfig *cfg, int voc, int action);
+/* Copies cfg with the vocation's overrides folded into bind[]. */
+void pad_config_for_vocation(const PadConfig *cfg, int voc, PadConfig *out);
 
 #ifdef __cplusplus
 }

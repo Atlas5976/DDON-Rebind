@@ -309,6 +309,65 @@ static void test_menutable(void) {
     expect(menu_add_row(&ops, table, &missing) == MENU_ROW_BAD_TABLE, "absurd row count is rejected");
 }
 
+static void test_vocations(void) {
+    static PadConfig cfg;
+    static PadConfig loaded;
+    static PadConfig merged;
+    PadBind bind;
+    int actions[PAD_ACT_COUNT];
+    int count;
+    char text[256];
+    const char *path = "/tmp/ddo_padbind_voc_test.ini";
+
+    expect(strcmp(pad_voc_name(5), "Shield Sage") == 0 && strcmp(pad_voc_key(5), "ShieldSage") == 0 &&
+               strcmp(pad_voc_name(0), "All Vocations") == 0,
+           "vocation ids follow the client's job enum");
+    expect(pad_voc_from_key("ElementArcher") == 8 && pad_voc_from_key("High Scepter") == 11 &&
+               pad_voc_from_key("Nobody") < 0,
+           "vocation keys and names parse");
+    expect(strcmp(pad_voc_action_label(4, ACT_JOB1), "Holy Aura") == 0 &&
+               strcmp(pad_voc_action_label(5, ACT_JOB2), "Force Burst") == 0 &&
+               strcmp(pad_voc_action_label(9, ACT_ELIXIR), "Change Elixir") == 0 &&
+               pad_voc_action_label(1, ACT_JOB1) == NULL && pad_voc_action_label(4, ACT_JUMP) == NULL,
+           "job rows carry each vocation's own names");
+    expect(strcmp(pad_voc_action_label(7, ACT_GUARD), "Left Palette") == 0,
+           "every vocation keeps both palettes");
+    count = pad_voc_job_actions(1, actions, PAD_ACT_COUNT);
+    expect(count == 3 && actions[0] == ACT_GUARD && actions[1] == ACT_ATTRACT && actions[2] == ACT_LINKING_THROW,
+           "Fighter lists only the job actions it uses");
+    expect(pad_voc_job_actions(0, NULL, 0) == pad_tab_action_count(1), "All Vocations lists every job action");
+    pad_voc_combined_label(ACT_LINKING_THROW, 0, text, (int)sizeof(text));
+    expect(strcmp(text, "(Fi/Se/Wa) Linking Throw") == 0, "shared names are grouped like the client does");
+    pad_voc_combined_label(ACT_JOB2, 1, text, (int)sizeof(text));
+    expect(strcmp(text, "<COL DAEEF3>(Pr)</COL> Field Shift <COL DAEEF3>(Sh)</COL> Force Burst") == 0,
+           "tagged labels use the client's colour tags");
+
+    pad_config_defaults(&cfg);
+    pad_bind_parse("X", &bind);
+    pad_profile_set(&cfg, 5, ACT_JOB1, &bind);
+    pad_bind_parse("None", &bind);
+    pad_profile_set(&cfg, 8, ACT_JUMP, &bind);
+    expect(pad_profile_overrides(&cfg, 5, ACT_JOB1) && !pad_profile_overrides(&cfg, 4, ACT_JOB1),
+           "an override belongs to one vocation");
+    expect(pad_profile_bind(&cfg, 4, ACT_JUMP) == &cfg.bind[ACT_JUMP], "other vocations inherit the shared bind");
+    pad_config_for_vocation(&cfg, 5, &merged);
+    expect(merged.bind[ACT_JOB1].chord[0].buttons == pad_button_bit(BTN_X) &&
+               merged.bind[ACT_JUMP].chord[0].buttons == pad_button_bit(BTN_A),
+           "merging applies only that vocation's overrides");
+    pad_config_for_vocation(&cfg, 0, &merged);
+    expect(pad_chord_is_keep(merged.bind[ACT_JOB1].chord[0]), "no vocation leaves the shared binds");
+
+    expect(pad_config_save(path, &cfg) && pad_config_load(path, &loaded), "vocation config round trip");
+    expect(pad_profile_overrides(&loaded, 5, ACT_JOB1) &&
+               loaded.voc_bind[4][ACT_JOB1].chord[0].buttons == pad_button_bit(BTN_X) &&
+               pad_profile_overrides(&loaded, 8, ACT_JUMP) && loaded.voc_bind[7][ACT_JUMP].chord[0].buttons == 0 &&
+               !pad_profile_overrides(&loaded, 1, ACT_JUMP),
+           "vocation sections save and load");
+    pad_profile_clear(&loaded, 5, ACT_JOB1);
+    expect(!pad_profile_overrides(&loaded, 5, ACT_JOB1), "clearing an override inherits again");
+    remove(path);
+}
+
 int main(void) {
     PadConfig cfg;
     PadState state;
@@ -747,6 +806,7 @@ int main(void) {
     test_option_signatures();
     test_x86stub();
     test_menutable();
+    test_vocations();
 
     if (g_fails) {
         fprintf(stderr, "%d checks failed\n", g_fails);

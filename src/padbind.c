@@ -845,3 +845,265 @@ uint16_t pad_state_bits(const PadState *state, int trigger_threshold) {
     }
     return bits;
 }
+
+int pad_action_fallback(int action, PadBind *out) {
+    if (action < 0 || action >= PAD_ACT_COUNT || !out) {
+        return 0;
+    }
+    return pad_bind_parse(k_actions[action].fallback, out);
+}
+
+typedef struct VocationInfo {
+    const char *name;
+    const char *key;
+    const char *abbrev;
+} VocationInfo;
+
+static const VocationInfo k_vocations[PAD_VOC_COUNT + 1] = {
+    {"All Vocations", "", ""},
+    {"Fighter", "Fighter", "Fi"},
+    {"Seeker", "Seeker", "Se"},
+    {"Hunter", "Hunter", "Hu"},
+    {"Priest", "Priest", "Pr"},
+    {"Shield Sage", "ShieldSage", "Sh"},
+    {"Sorcerer", "Sorcerer", "So"},
+    {"Warrior", "Warrior", "Wa"},
+    {"Element Archer", "ElementArcher", "El"},
+    {"Alchemist", "Alchemist", "Al"},
+    {"Spirit Lancer", "SpiritLancer", "Sp"},
+    {"High Scepter", "HighScepter", "Hi"}
+};
+
+typedef struct VocationAction {
+    int voc;
+    int action;
+    const char *label;
+} VocationAction;
+
+/* Names come from the client's own key-config descriptions, grouped in the
+ * order the client lists them. Every vocation also uses both palettes. */
+static const VocationAction k_voc_actions[] = {
+    {1, ACT_GUARD, "Guard"},
+    {5, ACT_GUARD, "Shield Lock"},
+    {2, ACT_GUARD, "Rope Stance"},
+    {11, ACT_GUARD, "Will Stance"},
+    {8, ACT_GUARD, "Seeker Stance"},
+    {5, ACT_ATTRACT, "Attract"},
+    {3, ACT_ATTRACT, "Explosive Stance"},
+    {8, ACT_ATTRACT, "True Aid Stance"},
+    {1, ACT_LINKING_THROW, "Linking Throw"},
+    {2, ACT_LINKING_THROW, "Linking Throw"},
+    {7, ACT_LINKING_THROW, "Linking Throw"},
+    {4, ACT_JOB1, "Holy Aura"},
+    {5, ACT_JOB1, "Force Enchantment"},
+    {9, ACT_JOB1, "Elixir"},
+    {10, ACT_JOB1, "Heal Boost"},
+    {11, ACT_JOB1, "Back Leap"},
+    {4, ACT_JOB2, "Field Shift"},
+    {5, ACT_JOB2, "Force Burst"},
+    {6, ACT_JOB3, "Back Move"},
+    {7, ACT_JOB3, "Brace"},
+    {9, ACT_JOB3, "Alchemical Fuga"},
+    {10, ACT_JOB3, "Scar Move"},
+    {2, ACT_ROLL, "Forward Roll"},
+    {11, ACT_ROLL, "Dodge Counter Slash"},
+    {2, ACT_THROW_ROPE, "Throw Rope"},
+    {9, ACT_ELIXIR, "Change Elixir"},
+    {10, ACT_ELIXIR, "Attack Boost"},
+    {4, ACT_LOCKON, "Lock-on Mode Switch"},
+    {6, ACT_LOCKON, "Lock-on Mode Switch"},
+    {3, ACT_AIM, "Aim"},
+    {8, ACT_AIM, "Aim"},
+    {3, ACT_SHOOT, "Shoot While Aiming"},
+    {8, ACT_SHOOT, "Shoot While Aiming"},
+    {3, ACT_STANCE, "Change Stance"},
+    {8, ACT_STANCE, "Change Stance"},
+    {3, ACT_RELOAD, "Reload Arrows"},
+    {8, ACT_RELOAD, "Magick Eye Transference"},
+    {3, ACT_SWITCH_ARROWS, "Switch Arrows"},
+    {8, ACT_SWITCH_ARROWS, "Healing Dress"},
+    {3, ACT_KEEN_SIGHT, "Keen Sight"},
+    {6, ACT_KEEN_SIGHT, "Chanting"},
+    {11, ACT_KEEN_SIGHT, "Lock-on Camera"}
+};
+
+#define VOC_ACTION_COUNT ((int)(sizeof(k_voc_actions) / sizeof(k_voc_actions[0])))
+
+const char *pad_voc_name(int voc) {
+    if (voc < 0 || voc > PAD_VOC_COUNT) {
+        return "";
+    }
+    return k_vocations[voc].name;
+}
+
+const char *pad_voc_key(int voc) {
+    if (voc < 1 || voc > PAD_VOC_COUNT) {
+        return "";
+    }
+    return k_vocations[voc].key;
+}
+
+const char *pad_voc_abbrev(int voc) {
+    if (voc < 1 || voc > PAD_VOC_COUNT) {
+        return "";
+    }
+    return k_vocations[voc].abbrev;
+}
+
+int pad_voc_from_key(const char *key) {
+    int voc;
+    if (!key) {
+        return -1;
+    }
+    for (voc = 1; voc <= PAD_VOC_COUNT; voc++) {
+        if (ieq(key, k_vocations[voc].key) || ieq(key, k_vocations[voc].name)) {
+            return voc;
+        }
+    }
+    return -1;
+}
+
+const char *pad_voc_action_label(int voc, int action) {
+    int i;
+    if (voc < 1 || voc > PAD_VOC_COUNT || pad_action_tab(action) != TAB_JOB) {
+        return NULL;
+    }
+    for (i = 0; i < VOC_ACTION_COUNT; i++) {
+        if (k_voc_actions[i].voc == voc && k_voc_actions[i].action == action) {
+            return k_voc_actions[i].label;
+        }
+    }
+    if (action == ACT_GUARD || action == ACT_ATTRACT) {
+        return k_actions[action].label;
+    }
+    return NULL;
+}
+
+int pad_voc_job_actions(int voc, int *actions, int max) {
+    int count = 0;
+    int row;
+    for (row = 0; row < pad_tab_action_count(TAB_JOB); row++) {
+        int action = pad_tab_action(TAB_JOB, row);
+        if (voc != 0 && !pad_voc_action_label(voc, action)) {
+            continue;
+        }
+        if (actions && count < max) {
+            actions[count] = action;
+        }
+        count++;
+    }
+    return count;
+}
+
+static void append_text(char *out, int out_size, int *len, const char *text) {
+    while (*text && *len + 1 < out_size) {
+        out[(*len)++] = *text++;
+    }
+    out[*len] = 0;
+}
+
+void pad_voc_combined_label(int action, int tagged, char *out, int out_size) {
+    int len = 0;
+    int i;
+    int named = 0;
+    if (!out || out_size <= 0) {
+        return;
+    }
+    out[0] = 0;
+    if (action == ACT_GUARD || action == ACT_ATTRACT) {
+        append_text(out, out_size, &len, k_actions[action].label);
+        named = 1;
+    }
+    for (i = 0; i < VOC_ACTION_COUNT; i++) {
+        const VocationAction *entry = &k_voc_actions[i];
+        int j;
+        int first = 1;
+        if (entry->action != action) {
+            continue;
+        }
+        for (j = 0; j < i; j++) {
+            if (k_voc_actions[j].action == action && strcmp(k_voc_actions[j].label, entry->label) == 0) {
+                first = 0;
+                break;
+            }
+        }
+        if (!first) {
+            continue;
+        }
+        if (named) {
+            append_text(out, out_size, &len, " ");
+        }
+        append_text(out, out_size, &len, tagged ? "<COL DAEEF3>(" : "(");
+        for (j = i; j < VOC_ACTION_COUNT; j++) {
+            if (k_voc_actions[j].action == action && strcmp(k_voc_actions[j].label, entry->label) == 0) {
+                if (j != i) {
+                    append_text(out, out_size, &len, "/");
+                }
+                append_text(out, out_size, &len, k_vocations[k_voc_actions[j].voc].abbrev);
+            }
+        }
+        append_text(out, out_size, &len, tagged ? ")</COL> " : ") ");
+        append_text(out, out_size, &len, entry->label);
+        named = 1;
+    }
+    if (!named) {
+        append_text(out, out_size, &len, k_actions[action].label);
+    }
+}
+
+const PadBind *pad_profile_bind(const PadConfig *cfg, int voc, int action) {
+    if (!cfg || action < 0 || action >= PAD_ACT_COUNT) {
+        return NULL;
+    }
+    if (voc >= 1 && voc <= PAD_VOC_COUNT && cfg->voc_set[voc - 1][action]) {
+        return &cfg->voc_bind[voc - 1][action];
+    }
+    return &cfg->bind[action];
+}
+
+int pad_profile_overrides(const PadConfig *cfg, int voc, int action) {
+    return cfg && voc >= 1 && voc <= PAD_VOC_COUNT && action >= 0 && action < PAD_ACT_COUNT &&
+           cfg->voc_set[voc - 1][action];
+}
+
+void pad_profile_set(PadConfig *cfg, int voc, int action, const PadBind *bind) {
+    if (!cfg || !bind || action < 0 || action >= PAD_ACT_COUNT) {
+        return;
+    }
+    if (voc >= 1 && voc <= PAD_VOC_COUNT) {
+        cfg->voc_set[voc - 1][action] = 1;
+        cfg->voc_bind[voc - 1][action] = *bind;
+    } else {
+        cfg->bind[action] = *bind;
+    }
+}
+
+void pad_profile_clear(PadConfig *cfg, int voc, int action) {
+    if (!cfg || action < 0 || action >= PAD_ACT_COUNT) {
+        return;
+    }
+    if (voc >= 1 && voc <= PAD_VOC_COUNT) {
+        cfg->voc_set[voc - 1][action] = 0;
+        memset(&cfg->voc_bind[voc - 1][action], 0, sizeof(PadBind));
+    } else {
+        pad_action_fallback(action, &cfg->bind[action]);
+    }
+}
+
+void pad_config_for_vocation(const PadConfig *cfg, int voc, PadConfig *out) {
+    int action;
+    if (!cfg || !out) {
+        return;
+    }
+    if (out != cfg) {
+        *out = *cfg;
+    }
+    if (voc < 1 || voc > PAD_VOC_COUNT) {
+        return;
+    }
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        if (cfg->voc_set[voc - 1][action]) {
+            out->bind[action] = cfg->voc_bind[voc - 1][action];
+        }
+    }
+}

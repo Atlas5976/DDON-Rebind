@@ -6,6 +6,22 @@
 
 static int ieq_section(const char *a, const char *b);
 
+#define VOCATION_PREFIX "Bindings."
+
+static int vocation_section(const char *section) {
+    size_t len = sizeof(VOCATION_PREFIX) - 1;
+    char head[sizeof(VOCATION_PREFIX)];
+    if (strlen(section) <= len) {
+        return -1;
+    }
+    memcpy(head, section, len);
+    head[len] = 0;
+    if (!ieq_section(head, VOCATION_PREFIX)) {
+        return -1;
+    }
+    return pad_voc_from_key(section + len);
+}
+
 static void trim(char *text) {
     char *start = text;
     char *end;
@@ -81,6 +97,13 @@ int pad_config_load(const char *path, PadConfig *cfg) {
                         pad_option_set(cfg, option, parse_bool(eq + 1));
                     }
                 }
+            } else if (pass == 0 && vocation_section(section) > 0) {
+                int voc = vocation_section(section);
+                int action = pad_action_from_key(line);
+                PadBind bind;
+                if (action >= 0 && pad_bind_parse(eq + 1, &bind)) {
+                    pad_profile_set(cfg, voc, action, &bind);
+                }
             } else if (ieq_section(section, "Bindings")) {
                 int action = pad_action_from_key(line);
                 PadBind bind;
@@ -126,13 +149,16 @@ int pad_config_save(const char *path, const PadConfig *cfg) {
     FILE *file = fopen(path, "wb");
     int action;
     int option;
+    int voc;
     if (!file) {
         return 0;
     }
     fprintf(file, "; Dragon's Dogma Online action bindings\r\n");
     fprintf(file, "; Each line is one game action. Use a button, or a chord such as LB+X.\r\n");
     fprintf(file, "; Default restores the binding the game ships with. None unbinds it.\r\n");
-    fprintf(file, "; A second binding can follow a bar, for example Jump=A|LB+A.\r\n\r\n");
+    fprintf(file, "; A second binding can follow a bar, for example Jump=A|LB+A.\r\n");
+    fprintf(file, "; [Bindings.<Vocation>] sections, such as [Bindings.ShieldSage], override [Bindings]\r\n");
+    fprintf(file, "; while you play that vocation.\r\n\r\n");
     fprintf(file, "[PadBind]\r\n");
     fprintf(file, "Enabled=%d\r\n", cfg->enabled ? 1 : 0);
     fprintf(file, "TriggerThreshold=%d\r\n", cfg->trigger_threshold);
@@ -146,6 +172,21 @@ int pad_config_save(const char *path, const PadConfig *cfg) {
         char text[96];
         pad_bind_format(&cfg->bind[action], text, (int)sizeof(text));
         fprintf(file, "%s=%s\r\n", pad_action_key(action), text);
+    }
+    for (voc = 1; voc <= PAD_VOC_COUNT; voc++) {
+        int header = 0;
+        for (action = 0; action < PAD_ACT_COUNT; action++) {
+            char text[96];
+            if (!pad_profile_overrides(cfg, voc, action)) {
+                continue;
+            }
+            if (!header) {
+                fprintf(file, "\r\n[%s%s]\r\n", VOCATION_PREFIX, pad_voc_key(voc));
+                header = 1;
+            }
+            pad_bind_format(pad_profile_bind(cfg, voc, action), text, (int)sizeof(text));
+            fprintf(file, "%s=%s\r\n", pad_action_key(action), text);
+        }
     }
     fclose(file);
     return 1;
