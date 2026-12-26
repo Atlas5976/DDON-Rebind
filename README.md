@@ -6,7 +6,11 @@ The client already keeps jump, confirm, cancel, interact, and the other controls
 
 The shipped layout binds **A** to both Jump and Confirm. Cancel moves to B so menus confirm with A and back out with B. Jump stays on A in the field.
 
-## What you get
+## Editions
+
+This repository is moving to a full in-game edition: a **Button Config** entry under System Config > Input that opens a native menu built on the game's Key Config screen, installed as a Revival launcher mod. The current addon stays available as the **lite** edition. It draws its own controller menu over the game and installs by copying files next to `DDO.exe`. `dist/DDOPadBind-lite.zip` holds the lite install files, and `dist/lite/` holds the same files unpacked.
+
+## What you get (lite)
 
 - `xinput1_3.dll` — drop-in proxy the 32-bit client already loads
 - `DDOPadBind.asi` — same writer, for a folder that already has an ASI loader named `xinput1_3.dll`
@@ -15,13 +19,13 @@ The shipped layout binds **A** to both Jump and Confirm. Cancel moves to B so me
 - `ddo_padbind.ini` — saved actions
 - `ddo_padbind.log` — written beside the game after launch, with the masks the addon found
 
-## Install with the Revival launcher
+## Install the lite edition
 
-The Revival launcher installs zip mods that patch `nativePC` archives. This addon has to load from the game folder, next to `DDO.exe`, so install it there directly.
+The lite edition loads from the game folder, next to `DDO.exe`, so install it there directly.
 
 1. Close the game and the launcher.
 2. If the game folder already contains `xinput1_3.dll` from another mod, leave that file in place and use the ASI install below.
-3. Otherwise copy `xinput1_3.dll` and `ddo_padbind.ini` from `dist/` into the folder that contains `DDO.exe`. Build `DDOPadBind.exe` with `make windows` and copy that file into the same folder if you want the Windows binding window.
+3. Otherwise extract `xinput1_3.dll` and `ddo_padbind.ini` from `dist/DDOPadBind-lite.zip` into the folder that contains `DDO.exe`. Extract `DDOPadBind.exe` there as well if you want the Windows binding window.
 4. Run `DDOPadBind.exe`, bind the actions, and save.
 5. Start the game from the Revival launcher.
 
@@ -32,8 +36,8 @@ To remove the addon, delete `xinput1_3.dll`, `DDOPadBind.exe`, `ddo_padbind.ini`
 DDO Menu and other ASI mods ship their own `xinput1_3.dll` loader and load plugins from `plugins/`.
 
 1. Leave that loader in place.
-2. Copy `DDOPadBind.asi` into the game's `plugins` folder.
-3. Copy `ddo_padbind.ini` next to `DDO.exe`. Copy `DDOPadBind.exe` there as well if you built the Windows binding window.
+2. Extract `DDOPadBind.asi` from `dist/DDOPadBind-lite.zip` into the game's `plugins` folder.
+3. Extract `ddo_padbind.ini` next to `DDO.exe`, and `DDOPadBind.exe` as well if you want the Windows binding window.
 4. Bind and save, then start the game.
 
 Use either the proxy DLL or the ASI plugin.
@@ -114,6 +118,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. `make windows` writes the Windows install files to `dist/lite/`, including `DDOPadBind.exe`. `make lite` packs them into `dist/DDOPadBind-lite.zip`. `make linux` builds the native binder.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

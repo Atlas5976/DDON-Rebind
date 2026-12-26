@@ -1,7 +1,8 @@
 CC ?= gcc
 MINGW ?= i686-w64-mingw32-gcc
 BUILD := build
-DIST := dist
+DIST := dist/lite
+LITE_ZIP := dist/DDOPadBind-lite.zip
 
 CFLAGS := -O2 -Wall -Wextra -std=c11
 MINGW_CFLAGS := -O2 -Wall -Wextra -std=c11 -DWINVER=0x0601 -D_WIN32_WINNT=0x0601
@@ -10,9 +11,9 @@ MINGW_LDFLAGS := -static-libgcc -Wl,--kill-at
 CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c
 HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c src/inputhook.c
 
-.PHONY: all test windows linux clean
+.PHONY: all test windows linux lite clean
 
-all: test windows linux
+all: test windows linux lite
 
 test: $(BUILD)/test_padbind
 	$(BUILD)/test_padbind
@@ -46,5 +47,11 @@ $(DIST)/ddo_padbind.ini: src/config.c src/padbind.c
 	$(CC) $(CFLAGS) -o $(BUILD)/write_default_ini tools/write_default_ini.c src/padbind.c src/config.c
 	$(BUILD)/write_default_ini $(DIST)/ddo_padbind.ini
 
+lite: $(LITE_ZIP)
+
+$(LITE_ZIP): $(DIST)/xinput1_3.dll $(DIST)/DDOPadBind.asi $(DIST)/DDOPadBind.exe $(DIST)/ddo_padbind.ini
+	rm -f $@
+	cd $(DIST) && zip -X -q ../$(notdir $@) xinput1_3.dll DDOPadBind.asi DDOPadBind.exe ddo_padbind.ini
+
 clean:
-	rm -rf $(BUILD) $(DIST)
+	rm -rf $(BUILD) $(DIST) $(LITE_ZIP)
