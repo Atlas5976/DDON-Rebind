@@ -366,7 +366,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
                 snprintf(status, sizeof(status), "Listening %u.%u s    %s",
                          (unsigned)(g_view.remain_ms / 1000), (unsigned)((g_view.remain_ms / 100) % 10), chord);
             } else {
-                snprintf(status, sizeof(status), "Listening %u.%u s    hold buttons together for a chord",
+                snprintf(status, sizeof(status), "Listening %u.%u s    press a second button to save a chord",
                          (unsigned)(pad_capture_remaining_ms(&g_capture, now) / 1000),
                          (unsigned)((pad_capture_remaining_ms(&g_capture, now) / 100) % 10));
             }

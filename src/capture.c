@@ -30,9 +30,17 @@ PadCaptureStatus pad_capture_update(PadCapture *capture, const PadState *state, 
     }
 
     if (held != 0) {
-        /* The latest buttons held together are the chord, so LB stays down while X is added. */
-        capture->chord = held;
+        uint16_t rest = (uint16_t)(held & (held - 1));
         capture->saw_input = 1;
+        if (rest != 0) {
+            capture->chord = held;
+            capture->status = PAD_CAPTURE_DONE;
+            return capture->status;
+        }
+        /* Buttons are released one at a time, so a smaller hold never replaces the recorded button. */
+        if ((capture->chord & held) == 0) {
+            capture->chord = held;
+        }
     } else if (capture->saw_input) {
         capture->status = PAD_CAPTURE_DONE;
         return capture->status;
