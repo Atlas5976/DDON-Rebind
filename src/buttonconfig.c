@@ -148,6 +148,8 @@ static uint32_t g_player_root;
 static PlayerFn g_player;
 static PlayerJobFn g_player_job;
 static int g_sub_menu_ready;
+static int g_close_ready;
+static int g_y_held;
 static int g_sub_cat;
 static int g_sub_row;
 
@@ -562,18 +564,44 @@ static NativeObject *THISCALL on_destroy(NativeObject *self, uint32_t flags) {
     return self;
 }
 
-static void THISCALL on_close(NativeObject *self, uint32_t gui) {
+/* Every change is already saved, so the window closes the way the client's
+ * does once its key sets pass, without the apply prompt or its warnings. */
+static void close_window(uint32_t gui) {
     uint32_t handler = g_menu + KC_MENU_HANDLER;
-    (void)self;
     g_pending = 0;
-    if (g_menu) {
+    if (g_menu && g_close_ready && g_gui_lock) {
+        *(volatile uint32_t *)(uintptr_t)(g_menu + KC_MENU_STATE) = KC_MENU_CLOSING;
+        g_gui_lock(gui, 1);
+    } else if (g_menu) {
         uint32_t close = code_read_u32(code_read_u32(handler) + 4);
         if (code_executable(close)) {
             ((OnCloseFn)(uintptr_t)close)(handler, gui);
         }
     }
     g_gui = 0;
+}
+
+static void THISCALL on_close(NativeObject *self, uint32_t gui) {
+    (void)self;
+    close_window(gui);
     log_text("button config: window closed");
+}
+
+/* Y applies and closes the window while it waits on the lists. */
+static int __cdecl idle_frame(uint32_t gui) {
+    PadState now;
+    PadState before;
+    int held = pad_runtime_pad_state(&now, &before) && (now.buttons & XINPUT_GAMEPAD_Y);
+    int pressed = held && !g_y_held;
+    g_y_held = held;
+    if (!pressed || !g_close_ready || !g_gui_lock ||
+        *(volatile uint32_t *)(uintptr_t)(gui + KC_WINDOW_MODE) == KC_MODE_INPUT ||
+        *(volatile uint32_t *)(uintptr_t)(gui + KC_PULLDOWN_OPEN) != 0) {
+        return 0;
+    }
+    close_window(gui);
+    log_text("button config: applied and closed with Y");
+    return 1;
 }
 
 static void THISCALL on_initialize(NativeObject *self, uint32_t gui, uint32_t cat) {
@@ -695,6 +723,7 @@ static int32_t __cdecl show_window(uint32_t menu, uint32_t gui) {
     g_voc = 0;
     memset(g_undo, 0, sizeof(g_undo));
     g_opened_ready = pad_runtime_copy_config(&g_opened);
+    g_y_held = 1;
     g_set_categories(gui, &g_categories);
     rebuild_rows(gui);
     g_set_handler(gui, &g_handler);
@@ -905,7 +934,8 @@ const char *buttonconfig_message(uint32_t gmd, uint32_t index) {
     case KC_MESSAGE_FIXED_KEY:
         return "This button can't be changed";
     case KC_MESSAGE_MODIFIER_NOTE:
-        return "Hold a shoulder button, trigger or stick button with another button to bind a combination.";
+        return "Hold a shoulder button, trigger or stick button with another button to bind a combination. "
+               "Y applies and closes.";
     case KC_MESSAGE_PRESS_KEY:
         return "Press the button or combination to set. Esc cancels, Delete clears.";
     case KC_MESSAGE_BLANK_KEYS:
@@ -1099,6 +1129,51 @@ static int hook_sub_menu_done(uintptr_t hit) {
     return code_finish_stub(&stub) && code_patch_jmp(site, SIG_KC_SUB_MENU_DONE_HOOK_LEN, (uint32_t)(uintptr_t)code);
 }
 
+/* idle_frame(window) runs on each idle frame of our window; when it closes
+ * the window the state's own call, which may unlock it, is skipped. */
+static int hook_idle(uintptr_t hit) {
+    static const uint8_t cmp_ebp[] = {0x3B, 0x2D};
+    static const uint8_t push_ebp[] = {0x55};
+    static const uint8_t after[] = {0x83, 0xC4, 0x04, 0x85, 0xC0};
+    static const uint8_t original_head[] = {0x55, 0x8B, 0xCB};
+    uint32_t original = call_target(hit, SIG_KC_IDLE_CALL);
+    uint8_t *code = code_stub_space(64);
+    X86Stub stub;
+    size_t other_window;
+    size_t still_open;
+    if (!code) {
+        return 0;
+    }
+    x86_init(&stub, code, 64, (uint32_t)(uintptr_t)code);
+    x86_bytes(&stub, cmp_ebp, sizeof(cmp_ebp));
+    x86_u32(&stub, (uint32_t)(uintptr_t)&g_gui);
+    other_window = x86_jcc_forward(&stub, X86_JNE);
+    x86_bytes(&stub, push_ebp, sizeof(push_ebp));
+    x86_call(&stub, (uint32_t)(uintptr_t)idle_frame);
+    x86_bytes(&stub, after, sizeof(after));
+    still_open = x86_jcc_forward(&stub, X86_JE);
+    x86_jmp(&stub, (uint32_t)(hit + SIG_KC_IDLE_HOOK_LEN));
+    x86_bind(&stub, other_window);
+    x86_bind(&stub, still_open);
+    x86_bytes(&stub, original_head, sizeof(original_head));
+    x86_call(&stub, original);
+    x86_jmp(&stub, (uint32_t)(hit + SIG_KC_IDLE_HOOK_LEN));
+    return code_finish_stub(&stub) && code_patch_jmp(hit, SIG_KC_IDLE_HOOK_LEN, (uint32_t)(uintptr_t)code);
+}
+
+static void install_close(void) {
+    uintptr_t check = 0;
+    uintptr_t idle = 0;
+    if (!find_one("key config close check", SIG_KC_CLOSE_CHECK, &check)) {
+        log_text("button config: closing goes through the client's apply prompt");
+        return;
+    }
+    g_close_ready = 1;
+    if (!find_one("key config idle", SIG_KC_IDLE, &idle) || !hook_idle(idle)) {
+        log_text("button config: Y does not close the window on this client");
+    }
+}
+
 static void install_sub_menu(void) {
     uintptr_t open = 0;
     uintptr_t done = 0;
@@ -1193,6 +1268,7 @@ void buttonconfig_install(void (*log)(const char *line)) {
         return;
     }
     install_sub_menu();
+    install_close();
     g_ready = 1;
     snprintf(line, sizeof(line), "button config: Key Config window hooked (show=%08lX input=%08lX row=%08lX)",
              (unsigned long)show, (unsigned long)move, (unsigned long)row);

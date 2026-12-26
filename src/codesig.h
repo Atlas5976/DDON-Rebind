@@ -178,6 +178,24 @@ extern "C" {
 #define SIG_KC_SUB_MENU_DONE_EXIT 267
 #define SIG_KC_SUB_MENU_DONE_EXIT_BYTES "33 C0 5F 5E 5D 5B 83 C4 20 C3"
 
+/* State 2 of cMenuKeyConfig::update, run every frame while the window is
+ * open and idle: push ebp (window); mov ecx, ebx (menu); call. */
+#define SIG_KC_IDLE "55 8B CB E8 ?? ?? ?? ?? 33 C0 5F 5E 5D 5B 83 C4 20 C3 55 8B CB E8"
+#define SIG_KC_IDLE_HOOK_LEN 8
+#define SIG_KC_IDLE_CALL 4
+
+/* cMenuKeyConfig's close check: each key set the client rejects shows a
+ * warning (message 0x1EF) and waits in state 7; otherwise the menu enters
+ * state 3, which tears the window down on its next update. */
+#define SIG_KC_CLOSE_CHECK                                                                                         \
+    "53 56 57 8B D9 33 F6 EB ?? 8D A4 24 00 00 00 00 56 8D 8B 84 00 00 00 E8 ?? ?? ?? ?? 84 C0 75 ?? 6A 01 56 8D " \
+    "8B 84 00 00 00 E8 ?? ?? ?? ?? 84 C0 75 ?? 46 83 FE 03 72 ?? 5F 5E C7 43 04 03 00 00 00"
+#define KC_MENU_STATE 0x04u
+#define KC_MENU_CLOSING 3u
+#define KC_WINDOW_MODE 0x7F0u
+#define KC_MODE_INPUT 2u
+#define KC_PULLDOWN_OPEN 0x111Cu
+
 long code_find(const uint8_t *data, size_t size, const char *pattern, size_t start);
 int code_find_unique(const uint8_t *data, size_t size, const char *pattern, size_t *offset);
 
