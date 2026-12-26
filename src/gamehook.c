@@ -3,6 +3,9 @@
 #include "codesig.h"
 #include "inputhook.h"
 #include "keytable.h"
+#ifndef PADBIND_LITE
+#include "optionmenu.h"
+#endif
 
 #include <windows.h>
 #include <stdint.h>
@@ -245,6 +248,8 @@ typedef struct CodeHits {
     uintptr_t first;
     uint32_t operand;
     int operands_agree;
+    int (*accept)(uintptr_t hit, void *ctx);
+    void *ctx;
 } CodeHits;
 
 /* Counts matches across every executable section of the game image and
@@ -253,6 +258,8 @@ static void find_in_code(const char *pattern, int operand_at, CodeHits *hits) {
     IMAGE_DOS_HEADER *dos;
     IMAGE_NT_HEADERS *nt;
     IMAGE_SECTION_HEADER *section;
+    int (*accept)(uintptr_t hit, void *ctx) = hits->accept;
+    void *ctx = hits->ctx;
     int i;
     memset(hits, 0, sizeof(*hits));
     hits->operands_agree = 1;
@@ -280,6 +287,10 @@ static void find_in_code(const char *pattern, int operand_at, CodeHits *hits) {
             if (found < 0) {
                 break;
             }
+            at = (size_t)found + 1;
+            if (accept && !accept((uintptr_t)(data + found), ctx)) {
+                continue;
+            }
             if (operand_at >= 0) {
                 memcpy(&operand, data + found + operand_at, sizeof(operand));
             }
@@ -290,15 +301,28 @@ static void find_in_code(const char *pattern, int operand_at, CodeHits *hits) {
                 hits->operands_agree = 0;
             }
             hits->count++;
-            at = (size_t)found + 1;
         }
     }
 }
 
+int gamehook_find_code(const char *pattern, int (*accept)(uintptr_t hit, void *ctx), void *ctx, uintptr_t *first) {
+    CodeHits found;
+    found.accept = accept;
+    found.ctx = ctx;
+    find_in_code(pattern, -1, &found);
+    if (first) {
+        *first = found.first;
+    }
+    return found.count;
+}
+
 static void find_code_sites(void) {
-    CodeHits hits;
+    CodeHits hits = {0};
     char line[160];
     g_code_scanned = 1;
+#ifndef PADBIND_LITE
+    optionmenu_install(log_line);
+#endif
     find_in_code(SIG_TRIGGER_ICONS, -1, &hits);
     if (hits.count == 1) {
         g_icon_branch = hits.first + SIG_TRIGGER_ICONS_BRANCH;

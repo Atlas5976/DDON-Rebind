@@ -55,6 +55,7 @@ typedef struct MenuView {
 static CRITICAL_SECTION g_lock;
 static int g_lock_ready;
 static volatile LONG g_capture_input;
+static volatile LONG g_open_request;
 static int g_started;
 static char g_log_path[MAX_PATH];
 static MenuView g_view;
@@ -1203,7 +1204,8 @@ static DWORD WINAPI menu_thread(LPVOID param) {
         {
             int insert_now = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
             int chord_now = have_pad && chord_opens_menu(&pad);
-            int open_now = (insert_now && !g_insert_was) || (chord_now && !g_chord_was);
+            int open_now = (insert_now && !g_insert_was) || (chord_now && !g_chord_was) ||
+                           InterlockedExchange(&g_open_request, 0);
             g_insert_was = insert_now;
             g_chord_was = chord_now;
             EnterCriticalSection(&g_lock);
@@ -1220,6 +1222,10 @@ static DWORD WINAPI menu_thread(LPVOID param) {
         Sleep(16);
     }
     return 0;
+}
+
+void ingamemenu_request_open(void) {
+    InterlockedExchange(&g_open_request, 1);
 }
 
 void ingamemenu_start(const char *log_path) {

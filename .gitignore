@@ -7,3 +7,5 @@ dist/lite/ddo-padbind
 dist/lite/ddo-padbind-wine
 !dist/lite/*.dll
 !dist/lite/*.asi
+!dist/full/*.dll
+__pycache__/

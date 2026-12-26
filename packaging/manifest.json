@@ -1,0 +1,17 @@
+{
+  "name": "DDO Pad Bind",
+  "author": "Zant5976",
+  "arcs": [
+    {
+      "arc": null,
+      "actions": [
+        {
+          "action": "replace",
+          "src": "files/xinput1_3.dll",
+          "dst": "../xinput1_3.dll",
+          "create": true
+        }
+      ]
+    }
+  ]
+}

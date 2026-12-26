@@ -3,7 +3,9 @@
 #include "../src/config.h"
 #include "../src/inputsplit.h"
 #include "../src/keytable.h"
+#include "../src/menutable.h"
 #include "../src/padbind.h"
+#include "../src/x86stub.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +67,246 @@ static uint16_t get_u16(unsigned char *bytes, size_t addr) {
     uint16_t value;
     memcpy(&value, bytes + addr, 2);
     return value;
+}
+
+static void test_option_signatures(void) {
+    static const unsigned char load[] = {
+        0x90, 0x68, 0x81, 0x00, 0x00, 0x00, 0x8D, 0x86, 0xD8, 0x07, 0x00, 0x00, 0x68, 0x10, 0x20, 0x30, 0x40,
+        0x50, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x83, 0xC4, 0x0C, 0x84, 0xC0, 0x0F, 0x95, 0xC0, 0x5E, 0xC3};
+    static const unsigned char label[] = {
+        0xE8, 0x5B, 0xA9, 0xFF, 0xFF, 0x83, 0xE8, 0x0C, 0x74, 0x0A, 0x48, 0x75, 0x0C, 0xBB, 0x59, 0x01, 0x00, 0x00,
+        0xEB, 0x05, 0xBB, 0x57, 0x01, 0x00, 0x00, 0x8B, 0x0D, 0xA0, 0x44, 0x20, 0x02};
+    static const unsigned char press[] = {
+        0x8B, 0x44, 0x24, 0x28, 0x8B, 0x00, 0x2D, 0xD6, 0x00, 0x00, 0x00, 0x0F, 0x84, 0xA6, 0x00, 0x00, 0x00,
+        0x2D, 0x80, 0x00, 0x00, 0x00, 0x74, 0x7B, 0x83, 0xE8, 0x02, 0x0F, 0x85, 0xB9, 0x00, 0x00, 0x00};
+    static const unsigned char message[] = {
+        0xE9, 0x7B, 0xEF, 0xA2, 0x03, 0x90, 0x90, 0x75, 0x08, 0xB8, 0xD0, 0x28, 0xAE, 0x01, 0xC2, 0x08, 0x00,
+        0x56, 0x8B, 0x74, 0x24, 0x08, 0x85, 0xF6};
+    size_t at = 0;
+    uint32_t value;
+
+    expect(code_find_unique(load, sizeof(load), SIG_OPTION_LOAD, &at) && at == 1, "option setup tail matches");
+    memcpy(&value, load + at + SIG_OPTION_LOAD_MESSAGE_SLOT, 4);
+    expect(value == 0x7D8, "option setup names the message slot");
+    memcpy(&value, load + at + SIG_OPTION_LOAD_PATH, 4);
+    expect(value == 0x40302010, "option setup names the message path");
+    expect(load[at + SIG_OPTION_LOAD_HOOK] == 0x83 && load[at + SIG_OPTION_LOAD_HOOK + SIG_OPTION_LOAD_HOOK_LEN] == 0x0F,
+           "option setup hook covers add esp and test al");
+
+    expect(code_find_unique(label, sizeof(label), SIG_OPTION_LABEL, &at) && at == 0, "option caption switch matches");
+    memcpy(&value, label + SIG_OPTION_LABEL_OTHER, 4);
+    expect(value == 0x159, "caption switch names the vocation caption");
+    memcpy(&value, label + SIG_OPTION_LABEL_CUSTOMIZE, 4);
+    expect(value == 0x157, "caption switch names Customize");
+    expect(label[SIG_OPTION_LABEL_HOOK + SIG_OPTION_LABEL_HOOK_LEN] == 0x8B, "caption hook resumes at the lookup");
+
+    expect(code_find_unique(press, sizeof(press), SIG_OPTION_PRESS, &at) && at == 0, "option press switch matches");
+    expect(press[SIG_OPTION_PRESS_SLOT_DISP] == 0x28, "press switch names the slot pointer");
+    expect(press[SIG_OPTION_PRESS_HOOK] == 0x83 && SIG_OPTION_PRESS_HOOK + SIG_OPTION_PRESS_HOOK_LEN == sizeof(press),
+           "press hook covers sub and jne");
+    expect(x86_rel_target(press + SIG_OPTION_PRESS_SKIP_REL, 0xF41107 + SIG_OPTION_PRESS_SKIP_REL) == 0xF411E1,
+           "press skip target decodes");
+
+    expect(code_find_unique(message, sizeof(message), SIG_GUI_MESSAGE, &at) && at == 0,
+           "message lookup with Revival's jump matches");
+    expect(x86_rel_target(message + 1, 0xB797A1) == 0x45A8720, "message lookup chain target decodes");
+}
+
+static void test_x86stub(void) {
+    unsigned char code[64];
+    unsigned char site[9];
+    X86Stub stub;
+    size_t fwd;
+    static const unsigned char cmp_ebx[] = {0x81, 0xFB};
+
+    x86_init(&stub, code, sizeof(code), 0x1000);
+    x86_bytes(&stub, cmp_ebx, sizeof(cmp_ebx));
+    x86_u32(&stub, 0x5000);
+    fwd = x86_jcc_forward(&stub, X86_JE);
+    x86_jmp(&stub, 0x2000);
+    x86_bind(&stub, fwd);
+    x86_call(&stub, 0x0F00);
+    x86_jcc(&stub, X86_JNE, 0x1000);
+    expect(!stub.failed && stub.len == 6 + 6 + 5 + 5 + 6, "stub length");
+    expect(code[0] == 0x81 && code[1] == 0xFB && get_u32(code, 2) == 0x5000, "cmp ebx, imm32");
+    expect(code[6] == 0x0F && code[7] == 0x84 && get_u32(code, 8) == 5, "forward je skips the jmp");
+    expect(code[12] == 0xE9 && x86_rel_target(code + 13, 0x100D) == 0x2000, "jmp rel32");
+    expect(code[17] == 0xE8 && x86_rel_target(code + 18, 0x1012) == 0x0F00, "call rel32 backwards");
+    expect(code[22] == 0x0F && code[23] == 0x85 && x86_rel_target(code + 24, 0x1018) == 0x1000, "jne rel32");
+
+    x86_init(&stub, code, 4, 0x1000);
+    x86_jmp(&stub, 0x2000);
+    expect(stub.failed, "overflowing stub fails");
+
+    memset(site, 0xCC, sizeof(site));
+    expect(x86_patch_jmp(site, 0xF4111F, sizeof(site), 0x500000), "patch jmp");
+    expect(site[0] == 0xE9 && x86_rel_target(site + 1, 0xF41120) == 0x500000 && site[5] == 0x90 && site[8] == 0x90,
+           "patched site jumps and pads with nops");
+    expect(!x86_patch_jmp(site, 0, 4, 0), "a jmp needs five bytes");
+}
+
+typedef struct FakeMenu {
+    unsigned char bytes[0x4000];
+    uint32_t next;
+    uint32_t freed;
+    int allocs;
+} FakeMenu;
+
+static int menu_read(void *ctx, uint32_t addr, uint32_t *value) {
+    FakeMenu *mem = ctx;
+    if (addr < 0x100 || addr + 4 > sizeof(mem->bytes)) {
+        return 0;
+    }
+    *value = get_u32(mem->bytes, addr);
+    return 1;
+}
+
+static int menu_write(void *ctx, uint32_t addr, uint32_t value) {
+    FakeMenu *mem = ctx;
+    if (addr < 0x100 || addr + 4 > sizeof(mem->bytes)) {
+        return 0;
+    }
+    put_u32(mem->bytes, addr, value);
+    return 1;
+}
+
+static uint32_t menu_take(FakeMenu *mem, uint32_t bytes) {
+    uint32_t at = mem->next;
+    mem->next += (bytes + 15) & ~15u;
+    return at;
+}
+
+static uint32_t menu_new_row(void *ctx, uint32_t template_row) {
+    FakeMenu *mem = ctx;
+    uint32_t row = menu_take(mem, 0x24);
+    put_u32(mem->bytes, row, get_u32(mem->bytes, template_row));
+    return row;
+}
+
+static uint32_t menu_alloc(void *ctx, uint32_t bytes) {
+    FakeMenu *mem = ctx;
+    mem->allocs++;
+    return menu_take(mem, bytes);
+}
+
+static void menu_free(void *ctx, uint32_t items) {
+    ((FakeMenu *)ctx)->freed = items;
+}
+
+static uint32_t menu_node(FakeMenu *mem, uint32_t id, uint32_t sort, uint32_t children, uint32_t count,
+                          uint32_t spare) {
+    uint32_t node = menu_take(mem, 0x24);
+    uint32_t items = menu_take(mem, (count + spare) * 4 + 4);
+    uint32_t i;
+    put_u32(mem->bytes, node, 0xAAAA0000u);
+    put_u32(mem->bytes, node + MENU_ROW_SORT, sort);
+    put_u32(mem->bytes, node + MENU_NODE_ID, id);
+    put_u32(mem->bytes, node + MENU_NODE_CHILDREN + MENU_ARRAY_LENGTH, count);
+    put_u32(mem->bytes, node + MENU_NODE_CHILDREN + MENU_ARRAY_MAX, count + spare);
+    put_u32(mem->bytes, node + MENU_NODE_CHILDREN + MENU_ARRAY_ITEMS, items);
+    for (i = 0; i < count; i++) {
+        put_u32(mem->bytes, items + i * 4, children + i * 0x30);
+    }
+    return node;
+}
+
+static uint32_t build_fake_menu(FakeMenu *mem, uint32_t spare, uint32_t calibration_sort, uint32_t trailing) {
+    uint32_t rows_base;
+    uint32_t ids[] = {68, 69, 23, 72, 214, 999};
+    uint32_t row_count = trailing ? 6 : 5;
+    uint32_t caption;
+    uint32_t other_caption;
+    uint32_t tab;
+    uint32_t category;
+    uint32_t table;
+    uint32_t i;
+    memset(mem, 0, sizeof(*mem));
+    mem->next = 0x100;
+    rows_base = mem->next;
+    for (i = 0; i < row_count; i++) {
+        uint32_t row = menu_take(mem, 0x30);
+        put_u32(mem->bytes, row, 0xBBBB0000u);
+        put_u32(mem->bytes, row + MENU_ROW_SORT, i == 4 ? calibration_sort : (i < 4 ? i : calibration_sort + 1));
+        put_u32(mem->bytes, row + MENU_ROW_ID, ids[i]);
+    }
+    caption = menu_node(mem, 211, 0, rows_base, row_count, spare);
+    other_caption = menu_node(mem, 210, 1, rows_base, 0, 0);
+    {
+        uint32_t base = mem->next;
+        uint32_t a = menu_take(mem, 0x30);
+        uint32_t b = menu_take(mem, 0x30);
+        memcpy(mem->bytes + a, mem->bytes + other_caption, 0x24);
+        memcpy(mem->bytes + b, mem->bytes + caption, 0x24);
+        tab = menu_node(mem, 206, 0, base, 2, 0);
+    }
+    {
+        uint32_t base = mem->next;
+        uint32_t a = menu_take(mem, 0x30);
+        memcpy(mem->bytes + a, mem->bytes + tab, 0x24);
+        category = menu_node(mem, 206, 0, base, 1, 0);
+    }
+    table = menu_take(mem, 0x80);
+    {
+        uint32_t items = menu_take(mem, 8);
+        uint32_t other = menu_node(mem, 2, 0, 0, 0, 0);
+        put_u32(mem->bytes, items, other);
+        put_u32(mem->bytes, items + 4, category);
+        put_u32(mem->bytes, table + MENU_ROOT_CATEGORIES + MENU_ARRAY_LENGTH, 2);
+        put_u32(mem->bytes, table + MENU_ROOT_CATEGORIES + MENU_ARRAY_MAX, 2);
+        put_u32(mem->bytes, table + MENU_ROOT_CATEGORIES + MENU_ARRAY_ITEMS, items);
+    }
+    return table;
+}
+
+static uint32_t fake_row_at(FakeMenu *mem, uint32_t rows, uint32_t index, uint32_t field) {
+    uint32_t items = get_u32(mem->bytes, rows + MENU_ARRAY_ITEMS);
+    return get_u32(mem->bytes, get_u32(mem->bytes, items + index * 4) + field);
+}
+
+static void test_menutable(void) {
+    static FakeMenu mem;
+    MenuOps ops = {&mem, menu_read, menu_write, menu_new_row, menu_alloc, menu_free};
+    MenuRowSpec spec = {206, 206, 211, 214, 0x5000, MENU_CTRL_BUTTON};
+    MenuRowSpec missing = spec;
+    uint32_t table = build_fake_menu(&mem, 0, 4, 0);
+    uint32_t rows = menu_find_rows(&ops, table, &spec);
+    uint32_t old_items = get_u32(mem.bytes, rows + MENU_ARRAY_ITEMS);
+
+    expect(rows != 0 && get_u32(mem.bytes, rows + MENU_ARRAY_LENGTH) == 5, "walks to the controller caption");
+    expect(menu_add_row(&ops, table, &spec) == MENU_ROW_ADDED, "adds the Button Config row");
+    expect(get_u32(mem.bytes, rows + MENU_ARRAY_LENGTH) == 6 && get_u32(mem.bytes, rows + MENU_ARRAY_MAX) == 6,
+           "row array grows by one");
+    expect(mem.allocs == 1 && mem.freed == old_items && get_u32(mem.bytes, rows + MENU_ARRAY_ITEMS) != old_items,
+           "full row array moves to new storage and frees the old");
+    expect(fake_row_at(&mem, rows, 4, MENU_ROW_ID) == 214 && fake_row_at(&mem, rows, 5, MENU_ROW_ID) == 0x5000,
+           "new row sits right after Calibration");
+    expect(fake_row_at(&mem, rows, 5, MENU_ROW_SORT) == 5 && fake_row_at(&mem, rows, 5, MENU_ROW_CTRL) == 3,
+           "new row sorts after Calibration as a button");
+    expect(fake_row_at(&mem, rows, 5, 0) == 0xBBBB0000u, "new row has the row class");
+    expect(menu_add_row(&ops, table, &spec) == MENU_ROW_PRESENT && get_u32(mem.bytes, rows + MENU_ARRAY_LENGTH) == 6,
+           "a cached table is not extended twice");
+
+    table = build_fake_menu(&mem, 2, 4, 1);
+    rows = menu_find_rows(&ops, table, &spec);
+    old_items = get_u32(mem.bytes, rows + MENU_ARRAY_ITEMS);
+    expect(menu_add_row(&ops, table, &spec) == MENU_ROW_ADDED, "adds into spare capacity");
+    expect(mem.allocs == 0 && mem.freed == 0 && get_u32(mem.bytes, rows + MENU_ARRAY_ITEMS) == old_items &&
+               get_u32(mem.bytes, rows + MENU_ARRAY_MAX) == 8,
+           "spare capacity is used in place");
+    expect(fake_row_at(&mem, rows, 5, MENU_ROW_ID) == 0x5000 && fake_row_at(&mem, rows, 6, MENU_ROW_ID) == 999,
+           "rows after Calibration shift down");
+    expect(fake_row_at(&mem, rows, 6, MENU_ROW_SORT) == 6 && fake_row_at(&mem, rows, 5, MENU_ROW_SORT) == 5,
+           "later rows sort after the new one");
+
+    missing.caption = 999;
+    expect(menu_add_row(&ops, table, &missing) == MENU_ROW_NO_CAPTION, "missing caption is reported");
+    missing = spec;
+    missing.after_row = 4242;
+    missing.row_id = 0x5001;
+    expect(menu_add_row(&ops, table, &missing) == MENU_ROW_NO_ANCHOR, "missing anchor is reported");
+    expect(menu_find_rows(&ops, 0, &spec) == 0, "null table has no rows");
+    put_u32(mem.bytes, rows + MENU_ARRAY_LENGTH, 100000);
+    expect(menu_add_row(&ops, table, &missing) == MENU_ROW_BAD_TABLE, "absurd row count is rejected");
 }
 
 int main(void) {
@@ -501,6 +743,10 @@ int main(void) {
 
         free(fake.bytes);
     }
+
+    test_option_signatures();
+    test_x86stub();
+    test_menutable();
 
     if (g_fails) {
         fprintf(stderr, "%d checks failed\n", g_fails);

@@ -2,23 +2,28 @@ CC ?= gcc
 MINGW ?= i686-w64-mingw32-gcc
 BUILD := build
 DIST := dist/lite
+FULL := dist/full
 LITE_ZIP := dist/DDOPadBind-lite.zip
+FULL_ZIP := dist/DDOPadBind.zip
 
 CFLAGS := -O2 -Wall -Wextra -std=c11
 MINGW_CFLAGS := -O2 -Wall -Wextra -std=c11 -DWINVER=0x0601 -D_WIN32_WINNT=0x0601
 MINGW_LDFLAGS := -static-libgcc -Wl,--kill-at
+LITE_CFLAGS := $(MINGW_CFLAGS) -DPADBIND_LITE
 
-CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c
+CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c src/menutable.c src/x86stub.c
 HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c src/inputhook.c
+FULL_HOOK := $(HOOK) src/optionmenu.c
+HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h
 
-.PHONY: all test windows linux lite clean
+.PHONY: all test windows full linux lite clean
 
-all: test windows linux lite
+all: test windows full linux lite
 
 test: $(BUILD)/test_padbind
 	$(BUILD)/test_padbind
 
-$(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h src/keytable.h src/capture.h src/inputsplit.h src/codesig.h
+$(BUILD)/test_padbind: tests/test_padbind.c $(CORE) src/padbind.h src/config.h src/keytable.h src/capture.h src/inputsplit.h src/codesig.h src/menutable.h src/x86stub.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_padbind.c $(CORE)
 
@@ -30,13 +35,13 @@ $(DIST)/ddo-padbind: src/configurator_linux.c src/padbind.c src/config.c src/pad
 	mkdir -p $(DIST)
 	$(CC) $(CFLAGS) -o $@ src/configurator_linux.c src/padbind.c src/config.c
 
-$(DIST)/xinput1_3.dll: src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def src/ingamemenu.h src/capture.h
+$(DIST)/xinput1_3.dll: src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(HOOK_HEADERS)
 	mkdir -p $(DIST)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+	$(MINGW) $(LITE_CFLAGS) -shared -o $@ src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
-$(DIST)/DDOPadBind.asi: src/asi.c $(HOOK) $(CORE) src/ingamemenu.h src/capture.h
+$(DIST)/DDOPadBind.asi: src/asi.c $(HOOK) $(CORE) $(HOOK_HEADERS)
 	mkdir -p $(DIST)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/asi.c $(HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+	$(MINGW) $(LITE_CFLAGS) -shared -o $@ src/asi.c $(HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
 $(DIST)/DDOPadBind.exe: src/configurator.c src/padbind.c src/config.c
 	mkdir -p $(DIST)
@@ -53,5 +58,23 @@ $(LITE_ZIP): $(DIST)/xinput1_3.dll $(DIST)/DDOPadBind.asi $(DIST)/DDOPadBind.exe
 	rm -f $@
 	cd $(DIST) && zip -X -q ../$(notdir $@) xinput1_3.dll DDOPadBind.asi DDOPadBind.exe ddo_padbind.ini
 
+full: $(FULL_ZIP)
+
+$(FULL)/xinput1_3.dll: src/proxy.c $(FULL_HOOK) $(CORE) src/xinput1_3.def $(HOOK_HEADERS)
+	mkdir -p $(FULL)
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/proxy.c $(FULL_HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+
+$(FULL)/manifest.json: packaging/manifest.json
+	mkdir -p $(FULL)
+	cp $< $@
+
+# The launcher installs mod zips from manifest.json plus the files it names.
+$(FULL_ZIP): $(FULL)/xinput1_3.dll $(FULL)/manifest.json
+	rm -rf $(BUILD)/full-zip $@
+	mkdir -p $(BUILD)/full-zip/files
+	cp $(FULL)/manifest.json $(BUILD)/full-zip/
+	cp $(FULL)/xinput1_3.dll $(BUILD)/full-zip/files/
+	cd $(BUILD)/full-zip && zip -X -q -r ../../$@ manifest.json files
+
 clean:
-	rm -rf $(BUILD) $(DIST) $(LITE_ZIP)
+	rm -rf $(BUILD) $(DIST) $(FULL) $(LITE_ZIP) $(FULL_ZIP)

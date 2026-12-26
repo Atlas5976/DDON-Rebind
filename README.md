@@ -10,6 +10,18 @@ The shipped layout binds **A** to both Jump and Confirm. Cancel moves to B so me
 
 This repository is moving to a full in-game edition: a **Button Config** entry under System Config > Input that opens a native menu built on the game's Key Config screen, installed as a Revival launcher mod. The current addon stays available as the **lite** edition. It draws its own controller menu over the game and installs by copying files next to `DDO.exe`. `dist/DDOPadBind-lite.zip` holds the lite install files, and `dist/lite/` holds the same files unpacked.
 
+The full edition is `dist/DDOPadBind.zip`, a Revival launcher mod; `dist/full/` holds the same files unpacked. So far it adds the **Button Config** row with a **Customize** button under Calibration in System Config > Input, on the title screen and in game. Customize currently opens the lite controller menu. The native screen with one row per action, tabs, and per-vocation bindings comes next.
+
+## Install the full edition
+
+1. Close the game.
+2. In the Revival launcher, open the Mods tab, add `DDOPadBind.zip`, enable it, and click Apply & Rebuild. The launcher places `xinput1_3.dll` next to `DDO.exe`.
+3. Start the game. The addon writes `ddo_padbind.ini` with the default layout on first launch.
+
+The launcher restores archives when a mod is removed, but it does not delete loose files. To remove the full edition, disable it in the launcher and delete `xinput1_3.dll`, `ddo_padbind.ini`, and `ddo_padbind.log` from the game folder.
+
+The full edition finds the option window code by byte pattern when the game starts. It adds the row to the loaded option table using the game's own allocator, and leaves the Input tab untouched if any pattern is missing. `ddo_padbind.log` reports `button config: option window hooked` once the hooks are in, and `button config row: added` the first time System Config opens.
+
 ## What you get (lite)
 
 - `xinput1_3.dll` — drop-in proxy the 32-bit client already loads
@@ -118,6 +130,8 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. `make windows` writes the Windows install files to `dist/lite/`, including `DDOPadBind.exe`. `make lite` packs them into `dist/DDOPadBind-lite.zip`. `make linux` builds the native binder.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, palette chords for custom skills, chord capture, longer-chord priority, and the HUD guide slots. It also covers the option window patterns, the generated hook stubs, and adding the Button Config row to a fabricated option table. `make windows` writes the Windows install files to `dist/lite/`, including `DDOPadBind.exe`. `make lite` packs them into `dist/DDOPadBind-lite.zip`. `make full` builds the full edition into `dist/full/` and packs the launcher mod `dist/DDOPadBind.zip`. `make linux` builds the native binder.
+
+`tools/mtformats/` reads and writes the game's ARC, XFS (`.tmo` and other tables), and GMD formats for research. `research/option-menu.md` records the option window layout and code findings. Game files and anything extracted from them stay out of the repository.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.
