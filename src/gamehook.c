@@ -76,6 +76,7 @@ static int g_logged_pads;
 static int g_scan_done;
 static int g_tables_at_pass;
 static int g_rescanning;
+static volatile uint32_t g_input_root;
 static int g_logged_reject;
 static int g_pad_done;
 static int g_pads_at_pass;
@@ -1070,7 +1071,8 @@ static void reload_table(FoundTable *table, int index) {
 
 static void drop_table(int index) {
     char line[96];
-    snprintf(line, sizeof(line), "action table %d went away, scanning again", index);
+    snprintf(line, sizeof(line), g_input_root ? "action table %d went away" : "action table %d went away, scanning again",
+             index);
     log_line(line);
     if (index < g_table_count - 1) {
         memmove(&g_tables[index], &g_tables[index + 1], (size_t)(g_table_count - 1 - index) * sizeof(g_tables[0]));
@@ -1123,10 +1125,55 @@ static void apply_all(const PadConfig *cfg) {
     }
 }
 
+void gamehook_follow_input_manager(uint32_t root) {
+    g_input_root = root;
+}
+
+static int listed(const uint32_t *arrays, int count, uintptr_t pointers) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (arrays[i] == pointers) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The input manager replaces a key set's array when the client reloads its
+ * key config, so the tables are reread from it every tick. */
+static void follow_key_sets(void) {
+    uint32_t arrays[INPUT_KEY_SETS];
+    uint32_t manager = 0;
+    int count = 0;
+    int set;
+    int i;
+    if (!safe_copy(g_input_root, &manager, sizeof(manager)) || !manager) {
+        return;
+    }
+    for (set = 0; set < INPUT_KEY_SETS; set++) {
+        uint32_t array = 0;
+        if (safe_copy(manager + INPUT_KEY_SET_ARRAY + (uint32_t)set * INPUT_KEY_SET_STRIDE, &array, sizeof(array)) &&
+            array) {
+            arrays[count++] = array;
+        }
+    }
+    for (i = 0; i < g_table_count; i++) {
+        if (!listed(arrays, count, g_tables[i].pointers)) {
+            drop_table(i);
+            i--;
+        }
+    }
+    for (i = 0; i < count; i++) {
+        consider_pointers(arrays[i]);
+    }
+}
+
 static void discover(void) {
     char line[220];
     int i;
-    if (!g_scan_done) {
+    if (g_input_root) {
+        follow_key_sets();
+    } else if (!g_scan_done) {
         scan_key_tables();
     }
     if (g_table_count > 0 && !g_masks_ready) {
@@ -1198,7 +1245,7 @@ void gamehook_tick(void) {
         }
     } else {
         char line[220];
-        if (g_scan_lines < 8 &&
+        if (!g_input_root && g_scan_lines < 8 &&
             (!g_logged_scan || g_scan_length_hits != g_logged_hits || g_scan_best_matches != g_logged_matches ||
              g_table_count != g_logged_tables)) {
             snprintf(line, sizeof(line),

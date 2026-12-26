@@ -2,7 +2,9 @@
 
 #include "config.h"
 #include "gamehook.h"
+#ifdef PADBIND_LITE
 #include "ingamemenu.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +77,15 @@ void pad_runtime_log(const char *text) {
     fclose(file);
 }
 
+/* The full edition is configured only through the game's own menus. */
+static int overlay_captures_input(void) {
+#ifdef PADBIND_LITE
+    return ingamemenu_captures_input();
+#else
+    return 0;
+#endif
+}
+
 void pad_runtime_reload(void) {
     PadConfig loaded;
     if (!pad_config_load(g_path, &loaded)) {
@@ -117,7 +128,9 @@ void pad_runtime_init(HMODULE module) {
     }
     gamehook_start(g_log_path);
     pad_runtime_reload();
+#ifdef PADBIND_LITE
     ingamemenu_start(g_log_path);
+#endif
     g_ready = 1;
 }
 
@@ -262,7 +275,7 @@ void pad_runtime_apply_state(XINPUT_STATE *state) {
         hook();
     }
     pad_runtime_config();
-    visible = state && !ingamemenu_captures_input();
+    visible = state && !overlay_captures_input();
     remember_pad(state, visible);
     if (!state || visible) {
         return;
@@ -305,5 +318,5 @@ int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke) {
         return 1;
     }
     pad_runtime_config();
-    return !ingamemenu_captures_input();
+    return !overlay_captures_input();
 }

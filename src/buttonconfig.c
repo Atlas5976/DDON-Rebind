@@ -1131,7 +1131,8 @@ static void install_job_poll(void) {
     g_player = (PlayerFn)(uintptr_t)call_target(hit, SIG_PLAYER_JOB_PLAYER);
     g_player_job = (PlayerJobFn)(uintptr_t)call_target(hit, SIG_PLAYER_JOB_GET);
     pad_runtime_set_poll_hook(poll_job);
-    log_text("button config: reading the player's vocation");
+    gamehook_follow_input_manager(*(const uint32_t *)(hit + SIG_PLAYER_JOB_INPUT));
+    log_text("button config: reading the player's vocation and key sets");
 }
 
 void buttonconfig_install(void (*log)(const char *line)) {
@@ -1162,7 +1163,7 @@ void buttonconfig_install(void (*log)(const char *line)) {
         !find_one("key config undo", SIG_KC_UNDO_PUSH, &undo) || !find_one("key config row", SIG_KC_ROW_KEY, &row) ||
         !find_one("key config row text", SIG_KC_ROW_TEXT, &text) ||
         !find_one("key config sort list", SIG_KC_SORT_FILL, &fill)) {
-        log_text("button config: Customize opens the controller overlay instead");
+        log_text("button config: Customize is unavailable on this client");
         return;
     }
     if (find_one("key config refresh", SIG_KC_REFRESH_KEYS, &refresh)) {

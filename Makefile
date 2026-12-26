@@ -12,9 +12,10 @@ MINGW_LDFLAGS := -static-libgcc -Wl,--kill-at
 LITE_CFLAGS := $(MINGW_CFLAGS) -DPADBIND_LITE
 
 CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c src/menutable.c src/x86stub.c
-HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c src/inputhook.c
+HOOK_BASE := src/runtime.c src/gamehook.c src/inputhook.c
+HOOK := $(HOOK_BASE) src/ingamemenu.c
 ASI_HOOK := $(HOOK) src/padimports.c
-FULL_HOOK := $(HOOK) src/padimports.c src/optionmenu.c src/buttonconfig.c src/codepatch.c
+FULL_HOOK := $(HOOK_BASE) src/padimports.c src/optionmenu.c src/buttonconfig.c src/codepatch.c
 HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h src/padimports.h src/buttonconfig.h src/codepatch.h src/runtime.h src/inputsplit.h
 
 .PHONY: all test windows full dev linux lite clean
@@ -67,13 +68,13 @@ dev: $(FULL)/DDOPadBind-dev.dll
 
 $(FULL)/DDOPadBind-dev.dll: src/devaddon.c $(FULL_HOOK) $(CORE) $(HOOK_HEADERS)
 	mkdir -p $(FULL)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/devaddon.c $(FULL_HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/devaddon.c $(FULL_HOOK) $(CORE) $(MINGW_LDFLAGS) -luser32
 
 # Takes the place of Revival's version.dll, the only loader beside DDO.exe
 # that a launcher mod can replace.
 $(FULL)/version.dll: src/versiondll.c $(FULL_HOOK) $(CORE) src/version.def $(HOOK_HEADERS)
 	mkdir -p $(FULL)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/versiondll.c $(FULL_HOOK) $(CORE) src/version.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/versiondll.c $(FULL_HOOK) $(CORE) src/version.def $(MINGW_LDFLAGS) -luser32
 
 $(FULL)/manifest.json: packaging/manifest.json
 	mkdir -p $(FULL)

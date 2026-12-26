@@ -129,7 +129,14 @@ extern "C" {
 #define SIG_PLAYER_JOB_MANAGER 2
 #define SIG_PLAYER_JOB_PLAYER 7
 #define SIG_PLAYER_JOB_GET 25
+#define SIG_PLAYER_JOB_INPUT 31
 #define PLAYER_READY_FLAGS 0x10u
+
+/* sInputManager keeps four key sets of 28 bytes from +0x68; gameplay reads
+ * the key object pointers of set [+0x64] (or set 3) at +0x80 + 28 * set. */
+#define INPUT_KEY_SETS 4
+#define INPUT_KEY_SET_ARRAY 0x80u
+#define INPUT_KEY_SET_STRIDE 28u
 
 /* GUI message lookup by key; its call names rGUIMessage::getIndex. */
 #define SIG_MESSAGE_BY_KEY "56 8B 74 24 08 85 F6 75 09 B8 ?? ?? ?? ?? 5E C2 08 00 FF 74 24 0C 8B CE E8"

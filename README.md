@@ -22,7 +22,7 @@ The launcher only lets a mod replace files the client already ships, so the full
 
 The launcher's client check compares `version.dll` with Revival's copy at each start, downloads Revival's copy again (4.6 KB), and then reapplies the mod before the game runs.
 
-The full edition finds the option window and Key Config code by byte pattern when the game starts. It adds the row to the loaded option table using the game's own allocator, and leaves the Input tab untouched if any pattern is missing. `ddo_padbind.log` reports `button config: Key Config window hooked` and `button config: option window hooked` once the hooks are in, and `button config row: added` the first time System Config opens. If the Key Config hooks do not match a client build, Customize opens the lite controller menu instead and the log says so.
+The full edition finds the option window and Key Config code by byte pattern when the game starts. It adds the row to the loaded option table using the game's own allocator, and leaves the Input tab untouched if any pattern is missing. `ddo_padbind.log` reports `button config: Key Config window hooked` and `button config: option window hooked` once the hooks are in, and `button config row: added` the first time System Config opens. If the Key Config hooks do not match a client build, Customize does nothing and the log says so. The full edition has no overlay: Back and the right stick, and Insert, are left to the game, and every setting is made in System Config.
 
 ## Button Config (full edition)
 
@@ -33,7 +33,7 @@ The full edition finds the option window and Key Config code by byte pattern whe
 5. Options rows switch between On and Off when you confirm them. On, Off, and the window's button captions use a smaller font so they fit their boxes.
 6. **Default Buttons** resets the current tab: in All Vocations it restores the shipped bindings, and in a vocation view it drops that vocation's changes. **Blank Buttons** unbinds every row in the tab. **Undo** reverts the last change in the tab. The row sub-menu, the button the client's Key Config uses for its own row menu (X on a controller), opens a small menu for the selected row: **Unbind** clears it, **Revert** restores the binding it had when the window opened, and **Reset to Default** puts it back on the shipped binding, or drops a vocation's change in a vocation view. Each choice can be undone.
 
-Every change saves to `ddo_padbind.ini` right away and applies in game. The addon reads the player's vocation once the character is loaded, follows later changes through the client's input manager, and logs `vocation is now Shield Sage` each time it changes. A vocation change makes the game rebuild its action tables; the log then shows `action table N went away, scanning again`, the new `action table N at=` lines, and `rescan finished with N action tables` once the addon is writing to the rebuilt tables. Vocation bindings live in `[Bindings.<Vocation>]` sections such as `[Bindings.ShieldSage]`, and hold only the actions you changed for that vocation.
+Every change saves to `ddo_padbind.ini` right away and applies in game. The addon reads the player's vocation once the character is loaded, follows later changes through the client's input manager, and logs `vocation is now Shield Sage` each time it changes. The addon reads the action tables from the four key sets of the client's input manager each tick. When the game rebuilds a key set, such as after System Config closes or the vocation changes, the log shows `action table N went away` and then an `action table N at=` line for the rebuilt set, which the addon writes from then on. Vocation bindings live in `[Bindings.<Vocation>]` sections such as `[Bindings.ShieldSage]`, and hold only the actions you changed for that vocation.
 
 The client's Key Config row still opens the keyboard Key Config as before.
 
@@ -98,7 +98,7 @@ Build the native binder with `make linux`, then bind actions on Linux from the g
 
 `bind` reads a Linux gamepad from `/dev/input`. If the device cannot be opened, add your user to the `input` group or use `set` with the button name. Running `./ddo-padbind` with no command starts an interactive prompt.
 
-## Bind actions in the game
+## Bind actions in the game (lite)
 
 1. Press Back and the right stick together, or press Insert.
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.

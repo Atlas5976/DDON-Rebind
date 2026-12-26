@@ -16,6 +16,9 @@ int gamehook_copy_chords(ChordTable *chords);
 int gamehook_default_bind(int action, PadBind *out);
 /* Searches the game's executable sections and returns how many matches the
  * optional accept callback kept; first receives the first kept match. */
+/* root is the address of the client's input manager global; its key sets
+ * replace the memory scan as the action tables. */
+void gamehook_follow_input_manager(uint32_t root);
 int gamehook_find_code(const char *pattern, int (*accept)(uintptr_t hit, void *ctx), void *ctx, uintptr_t *first);
 
 #endif

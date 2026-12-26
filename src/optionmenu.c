@@ -4,7 +4,6 @@
 #include "codepatch.h"
 #include "codesig.h"
 #include "gamehook.h"
-#include "ingamemenu.h"
 #include "menutable.h"
 #include "x86stub.h"
 
@@ -238,8 +237,7 @@ static uint32_t __cdecl on_button_config(void) {
     if (g_key_config_resume && buttonconfig_begin()) {
         return 1;
     }
-    log_text("button config: opening the controller overlay");
-    ingamemenu_request_open();
+    log_text("button config: the Key Config window is not hooked on this client");
     return 0;
 }
 
@@ -354,7 +352,7 @@ static void find_key_config_site(uintptr_t press_hit) {
     int8_t rel = *(const int8_t *)(press_hit + SIG_OPTION_PRESS_KEY_CONFIG_REL);
     uintptr_t site = press_hit + SIG_OPTION_PRESS_KEY_CONFIG_REL + 1 + rel;
     if (!readable(site, 24) || code_find((const uint8_t *)site, 24, SIG_KEY_CONFIG_OPEN, 0) != 0) {
-        log_text("button config: Key Config opener not found, Customize opens the controller overlay");
+        log_text("button config: Key Config opener not found, Customize is unavailable");
         return;
     }
     g_key_config_site = site;
@@ -413,7 +411,7 @@ void optionmenu_install(void (*log)(const char *line)) {
     find_key_config_site(hit);
     buttonconfig_install(log);
     if (g_key_config_site && !build_key_config_stub()) {
-        log_text("button config: could not hook the Key Config opener, Customize opens the controller overlay");
+        log_text("button config: could not hook the Key Config opener, Customize is unavailable");
     }
     if (!build_label_stub() || !build_press_stub() || !build_load_stub()) {
         log_text("button config: could not patch the option window");
