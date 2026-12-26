@@ -45,6 +45,8 @@ int key_table_index_matches(const KeyMem *mem, uintptr_t pointers, const KeyLayo
 int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout);
 int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, KeyEntrySnap *snap);
 int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks);
+int key_effective_bind(const PadConfig *cfg, int action, const KeyMasks *masks, const KeyEntrySnap *original_entry,
+                       PadBind *out);
 int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
                     const KeyMasks *masks, const PadConfig *cfg,
                     const KeyEntrySnap *original);

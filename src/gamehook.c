@@ -683,14 +683,14 @@ static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
         int which;
-        if (!pad_chord_is_keep(cfg->bind[action].chord[0])) {
-            continue;
-        }
         for (which = 0; which < pad_action_kb_count(action); which++) {
             int kb = pad_action_kb_at(action, which);
             uint32_t object = 0;
             KeyEntrySnap live;
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
+                continue;
+            }
+            if (key_effective_bind(cfg, action, &g_masks, &table->original[kb], NULL)) {
                 continue;
             }
             if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
@@ -723,7 +723,7 @@ static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
                 continue;
             }
-            if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+            if (!key_effective_bind(cfg, action, &g_masks, &table->original[kb], NULL)) {
                 table->wrote[kb] = 0;
                 continue;
             }

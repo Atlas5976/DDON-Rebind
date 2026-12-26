@@ -95,6 +95,59 @@ int main(void) {
     expect(pad_tab_action_count(0) + pad_tab_action_count(1) + pad_tab_action_count(2) + pad_tab_action_count(3) ==
                PAD_ACT_COUNT,
            "every action belongs to one tab");
+    expect(pad_tab_count() == 5 && strcmp(pad_tab_label(PAD_TAB_OPTIONS), "Options") == 0 &&
+               pad_tab_action_count(PAD_TAB_OPTIONS) == 0,
+           "the Options tab holds options instead of actions");
+    expect(cfg.palette_chords == 1 && pad_option_get(&cfg, OPT_PALETTE_CHORDS) == 1 &&
+               strcmp(pad_option_key(OPT_PALETTE_CHORDS), "PaletteChords") == 0 &&
+               pad_option_hint(OPT_PALETTE_CHORDS)[0] != 0,
+           "palette chords for custom skills start on");
+    {
+        PadConfig chords;
+        PadBind effective;
+        pad_config_defaults(&chords);
+        expect(pad_palette_action(ACT_CUSTOM1) == ACT_GUARD && pad_palette_action(ACT_CUSTOM2) == ACT_GUARD &&
+                   pad_palette_action(ACT_CUSTOM3) == ACT_ATTRACT && pad_palette_action(ACT_CUSTOM4) == ACT_ATTRACT &&
+                   pad_palette_action(ACT_JUMP) < 0,
+               "custom skills 1-2 follow the left palette and 3-4 follow the right palette");
+        expect(!pad_effective_bind(&chords, ACT_CUSTOM1, pad_button_bit(BTN_X), &effective),
+               "default skills with default palettes stay on the game's own entries");
+        pad_bind_parse("X", &chords.bind[ACT_CUSTOM1]);
+        pad_bind_parse("Y", &chords.bind[ACT_CUSTOM3]);
+        expect(pad_effective_bind(&chords, ACT_CUSTOM1, 0, &effective) &&
+                   effective.chord[0].buttons == (pad_button_bit(BTN_LB) | pad_button_bit(BTN_X)),
+               "custom skill 1 on X becomes LB+X");
+        expect(pad_effective_bind(&chords, ACT_CUSTOM3, 0, &effective) &&
+                   effective.chord[0].buttons == (pad_button_bit(BTN_RB) | pad_button_bit(BTN_Y)),
+               "custom skill 3 on Y becomes RB+Y");
+        pad_bind_parse("LT", &chords.bind[ACT_GUARD]);
+        pad_bind_parse("RB+X", &chords.bind[ACT_CUSTOM1]);
+        expect(pad_effective_bind(&chords, ACT_CUSTOM1, 0, &effective) &&
+                   effective.chord[0].buttons == (pad_button_bit(BTN_LT) | pad_button_bit(BTN_X)),
+               "the left palette bind replaces the modifiers recorded on custom skill 1");
+        pad_effective_format(&chords, ACT_CUSTOM1, text, (int)sizeof(text));
+        expect(strcmp(text, "LT+X") == 0, "the menu shows the chord the game will use");
+        chords.bind[ACT_CUSTOM2].chord[0].buttons = PAD_CHORD_DEFAULT;
+        expect(pad_effective_bind(&chords, ACT_CUSTOM2, pad_button_bit(BTN_Y), &effective) &&
+                   effective.chord[0].buttons == (pad_button_bit(BTN_LT) | pad_button_bit(BTN_Y)),
+               "a default custom skill keeps its own button and follows a moved palette");
+        pad_effective_format(&chords, ACT_CUSTOM2, text, (int)sizeof(text));
+        expect(strcmp(text, "LT+Default") == 0, "a default custom skill shows the palette it follows");
+        chords.bind[ACT_CUSTOM4].chord[0].buttons = 0;
+        expect(pad_effective_bind(&chords, ACT_CUSTOM4, 0, &effective) && effective.chord[0].buttons == 0,
+               "an unbound custom skill stays unbound");
+        pad_bind_parse("A", &chords.bind[ACT_GUARD]);
+        expect(pad_effective_bind(&chords, ACT_CUSTOM1, 0, &effective) &&
+                   effective.chord[0].buttons == (pad_button_bit(BTN_RB) | pad_button_bit(BTN_X)),
+               "a palette on a face button leaves the custom skill bind as recorded");
+        pad_bind_parse("LT", &chords.bind[ACT_GUARD]);
+        chords.palette_chords = 0;
+        expect(pad_effective_bind(&chords, ACT_CUSTOM1, 0, &effective) &&
+                   effective.chord[0].buttons == (pad_button_bit(BTN_RB) | pad_button_bit(BTN_X)),
+               "with the option off custom skills use their binds as recorded");
+        expect(!pad_effective_bind(&chords, ACT_CUSTOM2, pad_button_bit(BTN_Y), &effective),
+               "with the option off default custom skills stay on the game's own entries");
+    }
     {
         int action;
         int hints_ok = 1;
@@ -112,8 +165,8 @@ int main(void) {
             }
         }
         expect(hints_ok, "every action has a tooltip");
-        expect(strcmp(pad_action_label(ACT_GUARD), "Job action 1/Left Palette") == 0 &&
-                   strcmp(pad_action_label(ACT_ATTRACT), "Job action 2/Right Palette") == 0 &&
+        expect(strcmp(pad_action_label(ACT_GUARD), "Left Palette") == 0 &&
+                   strcmp(pad_action_label(ACT_ATTRACT), "Right Palette") == 0 &&
                    strcmp(pad_action_label(ACT_KEEN_SIGHT), "Job action 16") == 0,
                "job tab rows use generic job action names");
         expect(strncmp(pad_action_hint(ACT_GUARD), "Hold this to show the left custom-skill palette.\n", 49) == 0 &&
@@ -204,6 +257,10 @@ int main(void) {
         expect(loaded.bind[ACT_CONFIRM].chord[0].buttons == pad_button_bit(BTN_A), "saved confirm stays A");
         expect(loaded.bind[ACT_CUSTOM1].chord[0].buttons == cfg.bind[ACT_CUSTOM1].chord[0].buttons,
                "saved custom-skill chord reloads");
+        expect(loaded.palette_chords == 1, "palette chords save on by default");
+        cfg.palette_chords = 0;
+        expect(pad_config_save(path, &cfg) && pad_config_load(path, &loaded) && loaded.palette_chords == 0,
+               "palette chords can be saved off");
     }
 
     {
@@ -259,6 +316,8 @@ int main(void) {
         expect(masks.button[BTN_B] == 0x2000, "B mask learned from confirm");
         expect(masks.modifier_flag[BTN_LB] == 0x0002, "LB chord flag follows the learned LB mask");
 
+        put_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16, 0x4200); /* custom skill 3 RB+X */
+        put_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12, 0x0005);
         for (index = 0; index < KEY_TABLE_LEN; index++) {
             uint32_t object = get_u32(fake.bytes, PTRS + (size_t)index * 4);
             key_read_entry(&mem, object, &layout, &original[index]);
@@ -272,6 +331,30 @@ int main(void) {
         expect(get_u32(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 16) == 0x4000, "custom skill uses the X mask");
         expect((get_u16(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 12) & 0x0002) != 0,
                "custom skill requires the LB modifier");
+        expect(get_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16) == 0x4200,
+               "default custom skill 3 stays on the game's entry while the right palette is default");
+        pad_bind_parse("X", &cfg.bind[ACT_CUSTOM1]);
+        pad_bind_parse("LT", &cfg.bind[ACT_GUARD]);
+        pad_bind_parse("RT", &cfg.bind[ACT_ATTRACT]);
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "palette binds write into custom skills");
+        expect((get_u32(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 16) & 0x4000) != 0 &&
+                   (get_u16(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 12) & 0x0008) != 0 &&
+                   (get_u16(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 12) & 0x0002) == 0,
+               "custom skill 1 on X is held with the left palette on LT");
+        expect((get_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16) & 0x4000) != 0 &&
+                   (get_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12) & 0x0010) != 0 &&
+                   (get_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12) & 0x0004) == 0,
+               "default custom skill 3 keeps X and follows the right palette to RT");
+        cfg.palette_chords = 0;
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "palette chords can be turned off");
+        expect(get_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16) == 0x4200 &&
+                   get_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12) == 0x0005,
+               "turning palette chords off restores default custom skill 3");
+        expect((get_u16(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 12) & 0x0008) == 0,
+               "turning palette chords off drops the palette from custom skill 1");
+        pad_config_defaults(&cfg);
+        cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X));
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "palette binds return to default");
         cfg.bind[ACT_INTERACT].chord[0].buttons = pad_button_bit(BTN_LT);
         g_write_count = 0;
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "grab can be rebound to LT");

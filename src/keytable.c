@@ -273,6 +273,27 @@ static int write_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *lay
            mem->write(mem->ctx, object + (uintptr_t)layout->flag_off, &snap->flag, sizeof(snap->flag));
 }
 
+static uint16_t snap_face_buttons(const KeyEntrySnap *snap, const KeyMasks *masks) {
+    uint16_t face = 0;
+    int button;
+    if (!snap || !masks || !(snap->flag & 0x0001u)) {
+        return 0;
+    }
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        uint32_t mask = masks->button[button];
+        if (!pad_button_is_modifier(button) && mask != 0 && (snap->pad & mask) == mask) {
+            face |= pad_button_bit(button);
+        }
+    }
+    return face;
+}
+
+int key_effective_bind(const PadConfig *cfg, int action, const KeyMasks *masks, const KeyEntrySnap *original_entry,
+                       PadBind *out) {
+    PadBind scratch;
+    return pad_effective_bind(cfg, action, snap_face_buttons(original_entry, masks), out ? out : &scratch);
+}
+
 int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
                     const KeyMasks *masks, const PadConfig *cfg,
                     const KeyEntrySnap *original) {
@@ -284,13 +305,14 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
         return original ? key_restore_table(mem, pointers, layout, original) : 1;
     }
     for (action = 0; action < PAD_ACT_COUNT; action++) {
-        const PadBind *bind = &cfg->bind[action];
         int which;
         for (which = 0; which < pad_action_kb_count(action); which++) {
             int kb = pad_action_kb_at(action, which);
             uint32_t object = 0;
             KeyEntrySnap snap;
             KeyEntrySnap next;
+            PadBind effective;
+            const PadBind *bind = &effective;
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
                 continue;
             }
@@ -300,7 +322,7 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
             if (!key_read_entry(mem, object, layout, &snap)) {
                 return 0;
             }
-            if (pad_chord_is_keep(bind->chord[0])) {
+            if (!key_effective_bind(cfg, action, masks, original ? &original[kb] : NULL, &effective)) {
                 if (original && (snap.flag != original[kb].flag || snap.pad != original[kb].pad ||
                                  snap.pad2 != original[kb].pad2)) {
                     if (!write_entry(mem, object, layout, &original[kb])) {

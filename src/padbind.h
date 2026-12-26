@@ -8,9 +8,15 @@ extern "C" {
 #endif
 
 #define PAD_ACT_COUNT 55
-#define PAD_TAB_COUNT 4
+#define PAD_TAB_COUNT 5
+#define PAD_TAB_OPTIONS 4
+#define PAD_OPT_COUNT 1
 #define PAD_BTN_COUNT 16
 #define PAD_CHORD_ALT 2
+
+enum {
+    OPT_PALETTE_CHORDS = 0
+};
 
 enum {
     ACT_JUMP = 0,
@@ -113,6 +119,7 @@ typedef struct PadState {
 typedef struct PadConfig {
     int enabled;
     int trigger_threshold;
+    int palette_chords;
     PadBind bind[PAD_ACT_COUNT];
 } PadConfig;
 
@@ -132,6 +139,16 @@ const char *pad_tab_label(int tab);
 int pad_tab_action_count(int tab);
 int pad_tab_action(int tab, int row);
 int pad_tab_row(int action);
+const char *pad_option_key(int option);
+const char *pad_option_label(int option);
+const char *pad_option_hint(int option);
+int pad_option_default(int option);
+int pad_option_get(const PadConfig *cfg, int option);
+void pad_option_set(PadConfig *cfg, int option, int value);
+int pad_palette_action(int action);
+uint16_t pad_palette_buttons(const PadConfig *cfg, int palette_action);
+int pad_effective_bind(const PadConfig *cfg, int action, uint16_t default_face, PadBind *out);
+void pad_effective_format(const PadConfig *cfg, int action, char *out, int out_size);
 const char *pad_button_key(int button);
 const char *pad_button_label(int button);
 int pad_button_from_key(const char *key);

@@ -69,11 +69,15 @@ Build the native binder with `make linux`, then bind actions on Linux from the g
 
 1. Press Back and the right stick together, or press Insert.
 2. Controller Actions opens. `ddo_padbind.log` should show `controller actions menu opened`, then `controller actions menu drawn`.
-3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, and Menus.
-4. Select an action, or move the mouse over a row. A tooltip explains that action, and it disappears when you leave the row. The Job tab lists Job action 1 through Job action 16, and each of those tooltips names the vocation action on that row. Job action 1 also shows the left custom-skill palette, and Job action 2 also shows the right custom-skill palette. Those two start on LB and RB. Confirm starts a 5 second listen for the controller the game is using.
+3. LB and RB, or the left and right directions, switch tabs: Character, Job, Tools, Menus, and Options.
+4. Select an action, or move the mouse over a row. A tooltip explains that action, and it disappears when you leave the row. The Job tab starts with Left Palette and Right Palette, which start on LB and RB, then lists Job action 3 through Job action 16. Each tooltip names the vocation action on that row. Confirm starts a 5 second listen for the controller the game is using.
 5. Hold buttons together to record a chord, such as `LB+X`. Release to save. The new binding applies immediately, and `ddo_padbind.log` records a line such as `Interact is now LT`.
 6. X sets the highlighted action to None, which unbinds it. Y sets it to Default, which restores the binding the game ships with.
 7. Cancel closes the menu.
+
+### Options
+
+**Palette chords for custom skills** is on by default, matching the base game: custom skills 1 and 2 are held with the Left Palette button, and custom skills 3 and 4 are held with the Right Palette button. Bind a custom skill to its own button, such as `X`, and the menu shows the full chord, such as `LB+X`. Move Left Palette to `LT`, and custom skills 1 and 2 follow it to `LT+X`. A custom skill on Default keeps the game's button and follows a moved palette, shown as `LT+Default`. A palette on a face button cannot lead a chord, so the custom skills then use their binds as recorded. Turn the option off to bind custom skills to any chord directly. On the Options tab, Confirm toggles the option, X turns it off, and Y restores the default. In the ini it is `PaletteChords=1` under `[Options]`, and `./ddo-padbind option PaletteChords off` sets it from Linux.
 
 Interact is the contextual prompt on world objects. Grab is grappling an enemy or clinging to a colossal foe. Those two start on B and can be bound separately. Activate mini-map and Mini-map scale are on the Tools tab. Chat, the multi shortcut, and simple communication are on that tab as well. Multi shortcut is the hold button that opens the controller shortcut palette. The Menus tab covers the game menu, confirm, cancel, the menu face and shoulder buttons, and item movement. Keyboard shortcut slots stay on the keyboard bindings, because the options menu uses either keyboard input or controller input.
 
@@ -82,7 +86,7 @@ Interact is the contextual prompt on world objects. Grab is grappling an enemy o
 1. Connect an XInput controller. PlayStation pads need an XInput wrapper such as DS4Windows, which is how this client already expects those pads.
 2. Run `DDOPadBind.exe` from the game folder.
 3. Select an action, choose **Bind selected**, then press a button.
-4. For a combination, hold LB, RB, LT, RT, LS, or RS, then press the other button. Custom skills use that form, for example `LB+X`.
+4. For a combination, hold LB, RB, LT, RT, LS, or RS, then press the other button. Custom skills use that form, for example `LB+X`. While palette chords are on, the palette button replaces any modifier recorded on a custom skill.
 5. **A jumps and confirms** restores the shipped layout. **Game button layout** puts confirm back on B and cancel on A.
 6. **Restore game default** puts that action back on the binding the client ships with. Custom skills start that way, because their usual chords differ by job.
 7. Save. If the game is already running, it reloads the file and writes the action tables again.
@@ -102,6 +106,6 @@ sudo apt-get install gcc-mingw-w64-i686
 make
 ```
 
-`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, and the generic job-action tooltips. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
+`make test` checks chord parsing, the A jump-and-confirm layout, separate interact and grab writes, the mini-map slots in a fabricated action table, the generic job-action tooltips, and palette chords for custom skills. `make windows` writes the Windows install files to `dist/`, including `DDOPadBind.exe`. `make linux` builds the native binder.
 
 The client is 32-bit and imports `xinput1_3.dll`. The proxy exports the same XInput 1.3 ordinals and forwards controller reads unchanged. The action changes happen in the game's own key-custom tables.

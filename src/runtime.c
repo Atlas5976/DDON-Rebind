@@ -131,6 +131,28 @@ int pad_runtime_bind_action(int action, PadChord chord) {
     return 1;
 }
 
+int pad_runtime_set_option(int option, int value) {
+    if (!g_ready || option < 0 || option >= PAD_OPT_COUNT) {
+        return 0;
+    }
+    EnterCriticalSection(&g_lock);
+    pad_option_set(&g_cfg, option, value);
+    if (!pad_config_save(g_path, &g_cfg)) {
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    gamehook_set_config(&g_cfg);
+    read_stamp(&g_stamp);
+    {
+        char line[96];
+        snprintf(line, sizeof(line), "%s is now %s", pad_option_label(option),
+                 pad_option_get(&g_cfg, option) ? "On" : "Off");
+        pad_runtime_log(line);
+    }
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
 static void remember_pad(const XINPUT_STATE *state, int visible) {
     PadState next;
     memset(&next, 0, sizeof(next));

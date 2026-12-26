@@ -74,6 +74,13 @@ int pad_config_load(const char *path, PadConfig *cfg) {
                 } else if (ieq_section(line, "TriggerThreshold")) {
                     cfg->trigger_threshold = atoi(eq + 1);
                 }
+            } else if (pass == 0 && ieq_section(section, "Options")) {
+                int option;
+                for (option = 0; option < PAD_OPT_COUNT; option++) {
+                    if (ieq_section(line, pad_option_key(option))) {
+                        pad_option_set(cfg, option, parse_bool(eq + 1));
+                    }
+                }
             } else if (ieq_section(section, "Bindings")) {
                 int action = pad_action_from_key(line);
                 PadBind bind;
@@ -118,6 +125,7 @@ static int ieq_section(const char *a, const char *b) {
 int pad_config_save(const char *path, const PadConfig *cfg) {
     FILE *file = fopen(path, "wb");
     int action;
+    int option;
     if (!file) {
         return 0;
     }
@@ -128,6 +136,11 @@ int pad_config_save(const char *path, const PadConfig *cfg) {
     fprintf(file, "[PadBind]\r\n");
     fprintf(file, "Enabled=%d\r\n", cfg->enabled ? 1 : 0);
     fprintf(file, "TriggerThreshold=%d\r\n", cfg->trigger_threshold);
+    fprintf(file, "\r\n[Options]\r\n");
+    fprintf(file, "; PaletteChords=1 adds the Left Palette button to custom skills 1-2 and the Right Palette button to 3-4.\r\n");
+    for (option = 0; option < PAD_OPT_COUNT; option++) {
+        fprintf(file, "%s=%d\r\n", pad_option_key(option), pad_option_get(cfg, option) ? 1 : 0);
+    }
     fprintf(file, "\r\n[Bindings]\r\n");
     for (action = 0; action < PAD_ACT_COUNT; action++) {
         char text[96];

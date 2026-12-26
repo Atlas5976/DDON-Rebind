@@ -22,6 +22,8 @@
 #define ROW_TOP 116
 #define ROW_STEP 32
 #define MENU_HELP "LB/RB switch tabs. Confirm binds. X sets None. Y sets Default. Cancel closes."
+#define MENU_OPTIONS_HELP "LB/RB switch tabs. Confirm toggles. X turns Off. Y sets Default. Cancel closes."
+#define MENU_ITEM_COUNT (PAD_ACT_COUNT + PAD_OPT_COUNT)
 
 typedef HRESULT(WINAPI *EndSceneFn)(IDirect3DDevice9 *);
 typedef HRESULT(WINAPI *PresentFn)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
@@ -46,7 +48,7 @@ typedef struct MenuView {
     uint32_t remain_ms;
     uint16_t held;
     char status[160];
-    char binds[PAD_ACT_COUNT][48];
+    char binds[MENU_ITEM_COUNT][48];
 } MenuView;
 
 static CRITICAL_SECTION g_lock;
@@ -195,19 +197,55 @@ static void refresh_view_locked(const PadConfig *cfg, const char *status) {
         lstrcpynA(g_view.status, status, (int)sizeof(g_view.status));
     }
     if (cfg) {
+        int option;
         for (action = 0; action < PAD_ACT_COUNT; action++) {
-            pad_bind_format(&cfg->bind[action], g_view.binds[action], (int)sizeof(g_view.binds[action]));
+            pad_effective_format(cfg, action, g_view.binds[action], (int)sizeof(g_view.binds[action]));
+        }
+        for (option = 0; option < PAD_OPT_COUNT; option++) {
+            lstrcpynA(g_view.binds[PAD_ACT_COUNT + option], pad_option_get(cfg, option) ? "On" : "Off",
+                      (int)sizeof(g_view.binds[0]));
         }
     }
     InterlockedExchange(&g_capture_input, g_list_open ? 1 : 0);
 }
 
+static int item_is_option(int item) {
+    return item >= PAD_ACT_COUNT && item < MENU_ITEM_COUNT;
+}
+
+static int menu_rows(int tab) {
+    return tab == PAD_TAB_OPTIONS ? PAD_OPT_COUNT : pad_tab_action_count(tab);
+}
+
+static int menu_item(int tab, int row) {
+    if (tab == PAD_TAB_OPTIONS) {
+        return row >= 0 && row < PAD_OPT_COUNT ? PAD_ACT_COUNT + row : -1;
+    }
+    return pad_tab_action(tab, row);
+}
+
+static int menu_item_row(int item) {
+    return item_is_option(item) ? item - PAD_ACT_COUNT : pad_tab_row(item);
+}
+
+static const char *item_label(int item) {
+    return item_is_option(item) ? pad_option_label(item - PAD_ACT_COUNT) : pad_action_label(item);
+}
+
+static const char *item_hint(int item) {
+    return item_is_option(item) ? pad_option_hint(item - PAD_ACT_COUNT) : pad_action_hint(item);
+}
+
+static const char *menu_help(void) {
+    return g_tab == PAD_TAB_OPTIONS ? MENU_OPTIONS_HELP : MENU_HELP;
+}
+
 static int tab_rows(void) {
-    return pad_tab_action_count(g_tab);
+    return menu_rows(g_tab);
 }
 
 static void ensure_selection_visible(void) {
-    int row = pad_tab_row(g_selected);
+    int row = menu_item_row(g_selected);
     if (row < 0) {
         row = 0;
     }
@@ -229,7 +267,7 @@ static void select_tab(int tab) {
     }
     g_tab = tab;
     count = tab_rows();
-    g_selected = count > 0 ? pad_tab_action(g_tab, 0) : 0;
+    g_selected = count > 0 ? menu_item(g_tab, 0) : 0;
     g_scroll = 0;
 }
 
@@ -243,11 +281,11 @@ static void open_action_list(const PadConfig *cfg) {
     g_list_open = 1;
     g_focused = 1;
     g_tab = 0;
-    g_selected = pad_tab_action(0, 0);
+    g_selected = menu_item(0, 0);
     g_scroll = 0;
     g_have_prev = 0;
     g_listening_action = -1;
-    refresh_view_locked(cfg, MENU_HELP);
+    refresh_view_locked(cfg, menu_help());
 }
 
 static void close_action_list(const PadConfig *cfg) {
@@ -325,6 +363,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
             chord.buttons = g_capture.chord;
             pad_chord_format(chord, text, (int)sizeof(text));
             if (pad_runtime_bind_action(g_listening_action, chord)) {
+                pad_effective_format(pad_runtime_config(), g_listening_action, text, (int)sizeof(text));
                 snprintf(status, sizeof(status), "%s is now %s.", pad_action_label(g_listening_action), text);
             } else {
                 snprintf(status, sizeof(status), "Could not save %s.", pad_action_label(g_listening_action));
@@ -354,14 +393,28 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     tab_right_now = (pad->buttons & (XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0;
     tab_right_was = (g_prev.buttons & (XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0;
     rows = tab_rows();
-    row = pad_tab_row(g_selected);
+    row = menu_item_row(g_selected);
     if (row < 0) {
         row = 0;
-        g_selected = pad_tab_action(g_tab, 0);
+        g_selected = menu_item(g_tab, 0);
     }
 
     if (cancel_now && !cancel_was) {
         close_action_list(cfg);
+        g_prev = *pad;
+        return;
+    }
+    if (item_is_option(g_selected) &&
+        ((confirm_now && !confirm_was) || (clear_now && !clear_was && !keep_now) ||
+         (keep_now && !keep_was && !clear_now))) {
+        int option = g_selected - PAD_ACT_COUNT;
+        int value = confirm_now ? !pad_option_get(cfg, option) : (keep_now ? pad_option_default(option) : 0);
+        if (pad_runtime_set_option(option, value)) {
+            snprintf(status, sizeof(status), "%s is now %s.", pad_option_label(option), value ? "On" : "Off");
+        } else {
+            snprintf(status, sizeof(status), "Could not save %s.", pad_option_label(option));
+        }
+        refresh_view_locked(pad_runtime_config(), status);
         g_prev = *pad;
         return;
     }
@@ -380,7 +433,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
     }
     if ((tab_left_now && !tab_left_was) || (tab_right_now && !tab_right_was)) {
         select_tab(tab_right_now && !tab_right_was ? g_tab + 1 : g_tab - 1);
-        refresh_view_locked(cfg, MENU_HELP);
+        refresh_view_locked(cfg, menu_help());
         g_prev = *pad;
         return;
     }
@@ -390,7 +443,7 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         } else {
             row = row + 1 < rows ? row + 1 : 0;
         }
-        g_selected = pad_tab_action(g_tab, row);
+        g_selected = menu_item(g_tab, row);
         ensure_selection_visible();
         g_repeat_tick = now;
     }
@@ -405,8 +458,9 @@ static void handle_menu(const PadConfig *cfg, const PadState *pad, int have_pad)
         return;
     }
 
-    if (g_view.status[0] == 0 || strcmp(g_view.status, MENU_HELP) == 0) {
-        refresh_view_locked(cfg, MENU_HELP);
+    if (g_view.status[0] == 0 || strcmp(g_view.status, MENU_HELP) == 0 ||
+        strcmp(g_view.status, MENU_OPTIONS_HELP) == 0) {
+        refresh_view_locked(cfg, menu_help());
     } else {
         refresh_view_locked(cfg, g_view.status);
     }
@@ -441,7 +495,7 @@ static int hovered_action(const MenuView *view, float panel_left, float panel_to
         mouse_y = cursor.y - (int)panel_top;
         if (mouse_x >= 0 && mouse_x < PANEL_W && mouse_y >= 0 && mouse_y < PANEL_H) {
             for (row = 0; row < MENU_ROWS; row++) {
-                int action = pad_tab_action(view->tab, view->scroll + row);
+                int action = menu_item(view->tab, view->scroll + row);
                 int top = ROW_TOP + row * ROW_STEP;
                 if (action < 0) {
                     break;
@@ -501,7 +555,7 @@ static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left,
     if (action < 0 || !viewport) {
         return;
     }
-    hint = pad_action_hint(action);
+    hint = item_hint(action);
     if (!hint[0]) {
         return;
     }
@@ -551,7 +605,7 @@ static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left,
     rect.top = 8;
     rect.right = TOOLTIP_W - 12;
     rect.bottom = 30;
-    DrawTextA(memory, pad_action_label(action), -1, &rect, DT_LEFT | DT_SINGLELINE);
+    DrawTextA(memory, item_label(action), -1, &rect, DT_LEFT | DT_SINGLELINE);
     SetTextColor(memory, RGB(220, 214, 200));
     rect.top = 32;
     rect.bottom = TOOLTIP_H - 8;
@@ -690,7 +744,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
         }
 
         for (row = 0; row < MENU_ROWS; row++) {
-            int action = pad_tab_action(view.tab, view.scroll + row);
+            int action = menu_item(view.tab, view.scroll + row);
             char line[96];
             if (action < 0) {
                 break;
@@ -699,7 +753,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
                 fill_rect((unsigned char *)bits, PANEL_W * 4, 12, ROW_TOP + row * ROW_STEP, PANEL_W - 24, 28, 48, 42, 28,
                           255);
             }
-            snprintf(line, sizeof(line), "%s", pad_action_label(action));
+            snprintf(line, sizeof(line), "%s", item_label(action));
             SetTextColor(memory, action == view.selected ? RGB(255, 236, 190) : RGB(220, 214, 200));
             TextOutA(memory, 24, 118 + row * 32, line, (int)strlen(line));
             TextOutA(memory, 460, 118 + row * 32, view.binds[action], (int)strlen(view.binds[action]));
@@ -758,7 +812,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
             left = 16.0f;
         }
         hover = hovered_action(&view, left, top);
-        hover_row = hover >= 0 ? pad_tab_row(hover) - view.scroll : 0;
+        hover_row = hover >= 0 ? menu_item_row(hover) - view.scroll : 0;
         if (hover_row < 0) {
             hover_row = 0;
         }

@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -37,6 +38,7 @@ static void usage(void) {
             "  bind ACTION      wait for a controller button or chord\n"
             "  default ACTION   restore the binding the game ships with\n"
             "  unbind ACTION    clear the action\n"
+            "  option NAME on|off  change an option, for example: option PaletteChords off\n"
             "  defaults         A jumps and confirms\n"
             "  game-layout      confirm on B, cancel on A\n");
 }
@@ -213,11 +215,16 @@ static int button_down(const PadState *state, int button) {
 
 static void print_list(void) {
     int action;
+    int option;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
         char bind[96];
-        pad_bind_format(&g_cfg.bind[action], bind, (int)sizeof(bind));
+        pad_effective_format(&g_cfg, action, bind, (int)sizeof(bind));
         printf("%2d  %-10s  %-28s  %s\n", action + 1, pad_tab_label(pad_action_tab(action)), pad_action_label(action),
                bind);
+    }
+    for (option = 0; option < PAD_OPT_COUNT; option++) {
+        printf("    %-10s  %-28s  %s  (%s)\n", pad_tab_label(PAD_TAB_OPTIONS), pad_option_label(option),
+               pad_option_get(&g_cfg, option) ? "On" : "Off", pad_option_key(option));
     }
 }
 
@@ -439,6 +446,28 @@ int main(int argc, char **argv) {
             memset(&g_cfg.bind[action], 0, sizeof(g_cfg.bind[action]));
         }
         g_cfg.bind[action].chord[1].buttons = 0;
+        return save_config() ? 0 : 1;
+    }
+    if (strcmp(command, "option") == 0 && argi + 2 < argc) {
+        const char *value = argv[argi + 2];
+        int option;
+        for (option = 0; option < PAD_OPT_COUNT; option++) {
+            if (strcasecmp(argv[argi + 1], pad_option_key(option)) == 0) {
+                break;
+            }
+        }
+        if (option >= PAD_OPT_COUNT) {
+            fprintf(stderr, "unknown option\n");
+            return 1;
+        }
+        if (strcasecmp(value, "on") == 0 || strcmp(value, "1") == 0) {
+            pad_option_set(&g_cfg, option, 1);
+        } else if (strcasecmp(value, "off") == 0 || strcmp(value, "0") == 0) {
+            pad_option_set(&g_cfg, option, 0);
+        } else {
+            fprintf(stderr, "use on or off\n");
+            return 1;
+        }
         return save_config() ? 0 : 1;
     }
     if (strcmp(command, "bind") == 0 && argi + 1 < argc) {

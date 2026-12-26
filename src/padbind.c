@@ -40,7 +40,22 @@ static const char *const k_tab_labels[PAD_TAB_COUNT] = {
     "Character",
     "Job",
     "Tools",
-    "Menus"
+    "Menus",
+    "Options"
+};
+
+typedef struct OptionInfo {
+    const char *key;
+    const char *label;
+    const char *hint;
+    int fallback;
+} OptionInfo;
+
+static const OptionInfo k_options[PAD_OPT_COUNT] = {
+    {"PaletteChords", "Palette chords for custom skills",
+     "Custom skills 1 and 2 use the Left Palette button as part of their chord, and custom skills 3 and 4 use the "
+     "Right Palette button, matching the base game.",
+     1}
 };
 
 /* Indices follow the PC client's key-custom table. Interact writes the touch
@@ -65,8 +80,8 @@ static const ActionInfo k_actions[PAD_ACT_COUNT] = {
     {"CustomSkillExtra", "Custom skill extra input", 0x81, -1, -1, TAB_CHARACTER, "Default"},
     {"CustomSkillChange", "Custom skill palette", 0x08, -1, 0x34, TAB_CHARACTER, "Default"},
     {"Shake", "Shake while clinging", 0x17, -1, -1, TAB_CHARACTER, "Default"},
-    {"Guard", "Job action 1/Left Palette", 0x0A, -1, -1, TAB_JOB, "LB"},
-    {"Attract", "Job action 2/Right Palette", 0x09, -1, -1, TAB_JOB, "RB"},
+    {"Guard", "Left Palette", 0x0A, -1, -1, TAB_JOB, "LB"},
+    {"Attract", "Right Palette", 0x09, -1, -1, TAB_JOB, "RB"},
     {"LinkingThrow", "Job action 3", 0x19, -1, -1, TAB_JOB, "Default"},
     {"JobAction1", "Job action 4", 0x04, -1, -1, TAB_JOB, "Default"},
     {"JobAction2", "Job action 5", 0x05, -1, -1, TAB_JOB, "Default"},
@@ -166,6 +181,9 @@ void pad_config_defaults(PadConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->enabled = 1;
     cfg->trigger_threshold = 30;
+    for (i = 0; i < PAD_OPT_COUNT; i++) {
+        pad_option_set(cfg, i, k_options[i].fallback);
+    }
     for (i = 0; i < PAD_ACT_COUNT; i++) {
         pad_bind_parse(k_actions[i].fallback, &cfg->bind[i]);
     }
@@ -361,6 +379,172 @@ int pad_tab_row(int action) {
         }
     }
     return row;
+}
+
+const char *pad_option_key(int option) {
+    if (option < 0 || option >= PAD_OPT_COUNT) {
+        return "";
+    }
+    return k_options[option].key;
+}
+
+const char *pad_option_label(int option) {
+    if (option < 0 || option >= PAD_OPT_COUNT) {
+        return "";
+    }
+    return k_options[option].label;
+}
+
+const char *pad_option_hint(int option) {
+    if (option < 0 || option >= PAD_OPT_COUNT) {
+        return "";
+    }
+    return k_options[option].hint;
+}
+
+int pad_option_default(int option) {
+    if (option < 0 || option >= PAD_OPT_COUNT) {
+        return 0;
+    }
+    return k_options[option].fallback;
+}
+
+int pad_option_get(const PadConfig *cfg, int option) {
+    if (!cfg) {
+        return 0;
+    }
+    switch (option) {
+    case OPT_PALETTE_CHORDS:
+        return cfg->palette_chords;
+    default:
+        return 0;
+    }
+}
+
+void pad_option_set(PadConfig *cfg, int option, int value) {
+    if (!cfg) {
+        return;
+    }
+    switch (option) {
+    case OPT_PALETTE_CHORDS:
+        cfg->palette_chords = value ? 1 : 0;
+        break;
+    default:
+        break;
+    }
+}
+
+int pad_palette_action(int action) {
+    switch (action) {
+    case ACT_CUSTOM1:
+    case ACT_CUSTOM2:
+        return ACT_GUARD;
+    case ACT_CUSTOM3:
+    case ACT_CUSTOM4:
+        return ACT_ATTRACT;
+    default:
+        return -1;
+    }
+}
+
+static uint16_t modifier_bits(void) {
+    uint16_t bits = 0;
+    int button;
+    for (button = 0; button < PAD_BTN_COUNT; button++) {
+        if (pad_button_is_modifier(button)) {
+            bits |= pad_button_bit(button);
+        }
+    }
+    return bits;
+}
+
+uint16_t pad_palette_buttons(const PadConfig *cfg, int palette_action) {
+    PadChord chord;
+    if (!cfg || (palette_action != ACT_GUARD && palette_action != ACT_ATTRACT)) {
+        return 0;
+    }
+    chord = cfg->bind[palette_action].chord[0];
+    if (pad_chord_is_keep(chord)) {
+        PadBind fallback;
+        pad_bind_parse(k_actions[palette_action].fallback, &fallback);
+        chord = fallback.chord[0];
+    }
+    /* The game only chords through modifier buttons, so a palette on a face button cannot lead a chord. */
+    if (chord.buttons == 0 || (chord.buttons & (uint16_t)~modifier_bits()) != 0) {
+        return 0;
+    }
+    return chord.buttons;
+}
+
+static int palette_is_shipped(const PadConfig *cfg, int palette_action) {
+    PadBind fallback;
+    PadChord chord = cfg->bind[palette_action].chord[0];
+    pad_bind_parse(k_actions[palette_action].fallback, &fallback);
+    return pad_chord_is_keep(chord) || chord.buttons == fallback.chord[0].buttons;
+}
+
+int pad_effective_bind(const PadConfig *cfg, int action, uint16_t default_face, PadBind *out) {
+    const PadBind *bind;
+    uint16_t palette;
+    int palette_action;
+    int i;
+    if (!cfg || action < 0 || action >= PAD_ACT_COUNT || !out) {
+        return 0;
+    }
+    bind = &cfg->bind[action];
+    *out = *bind;
+    palette_action = pad_palette_action(action);
+    palette = cfg->palette_chords ? pad_palette_buttons(cfg, palette_action) : 0;
+    if (!palette) {
+        return !pad_chord_is_keep(bind->chord[0]);
+    }
+    if (pad_chord_is_keep(bind->chord[0])) {
+        uint16_t face = (uint16_t)(default_face & (uint16_t)~modifier_bits());
+        if (palette_is_shipped(cfg, palette_action) || face == 0) {
+            return 0;
+        }
+        out->chord[0].buttons = (uint16_t)(face | palette);
+        out->chord[1].buttons = 0;
+        return 1;
+    }
+    for (i = 0; i < PAD_CHORD_ALT; i++) {
+        uint16_t face;
+        if (bind->chord[i].buttons == 0 || pad_chord_is_keep(bind->chord[i])) {
+            continue;
+        }
+        face = (uint16_t)(bind->chord[i].buttons & (uint16_t)~modifier_bits());
+        if (face != 0) {
+            out->chord[i].buttons = (uint16_t)(face | palette);
+        }
+    }
+    return 1;
+}
+
+void pad_effective_format(const PadConfig *cfg, int action, char *out, int out_size) {
+    PadBind effective;
+    int palette_action = pad_palette_action(action);
+    if (!out || out_size <= 0) {
+        return;
+    }
+    out[0] = 0;
+    if (!cfg || action < 0 || action >= PAD_ACT_COUNT) {
+        return;
+    }
+    if (pad_chord_is_keep(cfg->bind[action].chord[0])) {
+        uint16_t palette = cfg->palette_chords ? pad_palette_buttons(cfg, palette_action) : 0;
+        if (palette && !palette_is_shipped(cfg, palette_action)) {
+            PadChord lead;
+            char text[48];
+            lead.buttons = palette;
+            pad_chord_format(lead, text, (int)sizeof(text));
+            snprintf(out, (size_t)out_size, "%s+Default", text);
+            return;
+        }
+        pad_bind_format(&cfg->bind[action], out, out_size);
+        return;
+    }
+    pad_effective_bind(cfg, action, 0, &effective);
+    pad_bind_format(&effective, out, out_size);
 }
 
 const char *pad_button_key(int button) {
