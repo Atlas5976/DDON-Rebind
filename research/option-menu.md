@@ -58,3 +58,9 @@ The busiest tab (Display) has 15 rows in 4 captions; Input goes from 12 to 13 ro
 ## Key Config
 
 `KeyConfigTextTable.kctt`: `u32 version (1), u32 count (81)`, then `count` entries of `{u32 key-custom index, u32 detail message, u32 sort key, u32 group}`. Groups are the four `keyconfig_group.gmd` names: Action, Job Action, Tool, Menu. Detail messages in `keyconfig_detail.gmd` name each vocation's skill per slot, for example slot `0x05` is "(Pr) Field Shift (Sh) Force Burst" and slot `0x59` is "(Al) Change Elixir (Sp) Attack Boost".
+
+## Revival launcher mods
+
+`DDO_Launcher.exe` (DdonRevival) treats `nativePC` as the game root and rebuilds every mod target from a backup of the original in `%LOCALAPPDATA%\DdonRevival\base`. A target with no original in the client fails the whole build as "N game file(s) are missing", even with `"create": true`. Loose targets may leave `nativePC` with `..\`.
+
+Beside `DDO.exe` the client ships `hydra_mu.dll`, `revival.dll`, and `version.dll`. `DDO.exe` imports `version.dll`; Revival's copy forwards the 17 version API exports to the system `version.dll` and loads `revival.dll` from the executable's folder. The full edition replaces it with `src/versiondll.c`, which does the same and then starts the addon.

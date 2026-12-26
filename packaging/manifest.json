@@ -7,9 +7,8 @@
       "actions": [
         {
           "action": "replace",
-          "src": "files/xinput1_3.dll",
-          "dst": "../xinput1_3.dll",
-          "create": true
+          "src": "files/version.dll",
+          "dst": "../version.dll"
         }
       ]
     }

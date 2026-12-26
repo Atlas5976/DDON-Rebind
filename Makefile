@@ -13,8 +13,9 @@ LITE_CFLAGS := $(MINGW_CFLAGS) -DPADBIND_LITE
 
 CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c src/menutable.c src/x86stub.c
 HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c src/inputhook.c
-FULL_HOOK := $(HOOK) src/optionmenu.c
-HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h
+ASI_HOOK := $(HOOK) src/padimports.c
+FULL_HOOK := $(HOOK) src/padimports.c src/optionmenu.c
+HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h src/padimports.h
 
 .PHONY: all test windows full linux lite clean
 
@@ -39,9 +40,9 @@ $(DIST)/xinput1_3.dll: src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(HOOK_HEAD
 	mkdir -p $(DIST)
 	$(MINGW) $(LITE_CFLAGS) -shared -o $@ src/proxy.c $(HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
-$(DIST)/DDOPadBind.asi: src/asi.c $(HOOK) $(CORE) $(HOOK_HEADERS)
+$(DIST)/DDOPadBind.asi: src/asi.c $(ASI_HOOK) $(CORE) $(HOOK_HEADERS)
 	mkdir -p $(DIST)
-	$(MINGW) $(LITE_CFLAGS) -shared -o $@ src/asi.c $(HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+	$(MINGW) $(LITE_CFLAGS) -shared -o $@ src/asi.c $(ASI_HOOK) $(CORE) $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
 $(DIST)/DDOPadBind.exe: src/configurator.c src/padbind.c src/config.c
 	mkdir -p $(DIST)
@@ -60,20 +61,23 @@ $(LITE_ZIP): $(DIST)/xinput1_3.dll $(DIST)/DDOPadBind.asi $(DIST)/DDOPadBind.exe
 
 full: $(FULL_ZIP)
 
-$(FULL)/xinput1_3.dll: src/proxy.c $(FULL_HOOK) $(CORE) src/xinput1_3.def $(HOOK_HEADERS)
+# Takes the place of Revival's version.dll, the only loader beside DDO.exe
+# that a launcher mod can replace.
+$(FULL)/version.dll: src/versiondll.c $(FULL_HOOK) $(CORE) src/version.def $(HOOK_HEADERS)
 	mkdir -p $(FULL)
-	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/proxy.c $(FULL_HOOK) $(CORE) src/xinput1_3.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
+	$(MINGW) $(MINGW_CFLAGS) -shared -o $@ src/versiondll.c $(FULL_HOOK) $(CORE) src/version.def $(MINGW_LDFLAGS) -ld3d9 -lgdi32 -luser32
 
 $(FULL)/manifest.json: packaging/manifest.json
 	mkdir -p $(FULL)
 	cp $< $@
 
-# The launcher installs mod zips from manifest.json plus the files it names.
-$(FULL_ZIP): $(FULL)/xinput1_3.dll $(FULL)/manifest.json
+# The launcher installs mod zips from manifest.json plus the files it names,
+# and only replaces files the client already ships.
+$(FULL_ZIP): $(FULL)/version.dll $(FULL)/manifest.json
 	rm -rf $(BUILD)/full-zip $@
 	mkdir -p $(BUILD)/full-zip/files
 	cp $(FULL)/manifest.json $(BUILD)/full-zip/
-	cp $(FULL)/xinput1_3.dll $(BUILD)/full-zip/files/
+	cp $(FULL)/version.dll $(BUILD)/full-zip/files/
 	cd $(BUILD)/full-zip && zip -X -q -r ../../$@ manifest.json files
 
 clean:

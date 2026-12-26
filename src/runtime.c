@@ -15,6 +15,7 @@ static char g_log_path[MAX_PATH];
 static CRITICAL_SECTION g_lock;
 static int g_ready;
 static volatile LONG g_init_state;
+static volatile LONG g_standby;
 static PadState g_pad_now;
 static PadState g_pad_before;
 static int g_pad_seen;
@@ -77,9 +78,19 @@ void pad_runtime_reload(void) {
     read_stamp(&g_stamp);
 }
 
+/* The lite xinput1_3.dll and the full edition's version.dll can both sit in
+ * the game folder; only the first copy to start may drive the game. */
+static int another_copy_running(void) {
+    char name[64];
+    HANDLE mutex;
+    snprintf(name, sizeof(name), "Local\\DDOPadBind-%lu", (unsigned long)GetCurrentProcessId());
+    mutex = CreateMutexA(NULL, FALSE, name);
+    return mutex && GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
 void pad_runtime_init(HMODULE module) {
     if (InterlockedCompareExchange(&g_init_state, 1, 0) != 0) {
-        while (!g_ready) {
+        while (!g_ready && !g_standby) {
             Sleep(0);
         }
         return;
@@ -87,6 +98,15 @@ void pad_runtime_init(HMODULE module) {
     InitializeCriticalSection(&g_lock);
     g_module = module;
     config_path();
+    if (another_copy_running()) {
+        char line[MAX_PATH + 96];
+        char self[MAX_PATH];
+        GetModuleFileNameA(module, self, MAX_PATH);
+        snprintf(line, sizeof(line), "%s stays idle: another DDO Pad Bind copy already runs in this game", self);
+        pad_runtime_log(line);
+        g_standby = 1;
+        return;
+    }
     gamehook_start(g_log_path);
     pad_runtime_reload();
     ingamemenu_start(g_log_path);
@@ -174,6 +194,9 @@ static void remember_pad(const XINPUT_STATE *state, int visible) {
 
 void pad_runtime_apply_state(XINPUT_STATE *state) {
     int visible;
+    if (!g_ready) {
+        return;
+    }
     pad_runtime_config();
     visible = state && !ingamemenu_captures_input();
     remember_pad(state, visible);
@@ -214,6 +237,9 @@ int pad_runtime_game_pad(PadState *now, PadState *before, int *threshold) {
 
 int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke) {
     (void)keystroke;
+    if (!g_ready) {
+        return 1;
+    }
     pad_runtime_config();
     return !ingamemenu_captures_input();
 }

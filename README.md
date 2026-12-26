@@ -14,11 +14,13 @@ The full edition is `dist/DDOPadBind.zip`, a Revival launcher mod; `dist/full/` 
 
 ## Install the full edition
 
-1. Close the game.
-2. In the Revival launcher, open the Mods tab, add `DDOPadBind.zip`, enable it, and click Apply & Rebuild. The launcher places `xinput1_3.dll` next to `DDO.exe`.
+1. Close the game. If the lite edition is installed, delete its `xinput1_3.dll` (or `plugins/DDOPadBind.asi`) from the game folder. When both are present, only one copy runs and the log says which one stays idle.
+2. In the Revival launcher, open the Mods tab, add `DDOPadBind.zip`, enable it, and click Apply & Rebuild.
 3. Start the game. The addon writes `ddo_padbind.ini` with the default layout on first launch.
 
-The launcher restores archives when a mod is removed, but it does not delete loose files. To remove the full edition, disable it in the launcher and delete `xinput1_3.dll`, `ddo_padbind.ini`, and `ddo_padbind.log` from the game folder.
+The launcher only lets a mod replace files the client already ships, so the full edition is a `version.dll` that takes the place of Revival's. It does everything Revival's does, forwarding to the Windows `version.dll` and loading `revival.dll`, and then starts the addon. Unchecking the mod and clicking Apply & Rebuild puts Revival's `version.dll` back. `ddo_padbind.ini` and `ddo_padbind.log` stay in the game folder until you delete them.
+
+The launcher's client check compares `version.dll` with Revival's copy at each start, downloads Revival's copy again (4.6 KB), and then reapplies the mod before the game runs.
 
 The full edition finds the option window code by byte pattern when the game starts. It adds the row to the loaded option table using the game's own allocator, and leaves the Input tab untouched if any pattern is missing. `ddo_padbind.log` reports `button config: option window hooked` once the hooks are in, and `button config row: added` the first time System Config opens.
 
