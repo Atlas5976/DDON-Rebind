@@ -12,6 +12,8 @@ int gamehook_copy_config(PadConfig *cfg);
 int gamehook_copy_masks(KeyMasks *masks);
 int gamehook_touch_original(KeyEntrySnap *snap);
 int gamehook_copy_chords(ChordTable *chords);
+/* The controller binding the client shipped for an action, before ours. */
+int gamehook_default_bind(int action, PadBind *out);
 /* Searches the game's executable sections and returns how many matches the
  * optional accept callback kept; first receives the first kept match. */
 int gamehook_find_code(const char *pattern, int (*accept)(uintptr_t hit, void *ctx), void *ctx, uintptr_t *first);

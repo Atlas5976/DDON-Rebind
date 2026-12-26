@@ -1,5 +1,7 @@
 #include "optionmenu.h"
 
+#include "buttonconfig.h"
+#include "codepatch.h"
 #include "codesig.h"
 #include "gamehook.h"
 #include "ingamemenu.h"
@@ -22,7 +24,6 @@
 #define ALLOCATOR_ALLOC_SLOT 8
 #define ALLOCATOR_FREE_SLOT 13
 #define ARRAY_ALIGN 0x10u
-#define STUB_BYTES 512
 
 /* MtArray destructor tail: frees the pointer storage through the class
  * allocator, which names the descriptor and allocator lookup we reuse. */
@@ -41,8 +42,6 @@ typedef struct ArrayAllocator {
 
 static void (*g_log)(const char *line);
 static int g_installed;
-static uint8_t *g_stubs;
-static size_t g_stub_used;
 static uintptr_t g_load_site;
 static uintptr_t g_label_site;
 static uintptr_t g_press_site;
@@ -51,6 +50,8 @@ static uint32_t g_label_other;
 static uint32_t g_label_customize;
 static uint8_t g_press_disp;
 static uint32_t g_press_skip;
+static uintptr_t g_key_config_site;
+static uint32_t g_key_config_resume;
 static volatile uint32_t g_option_message;
 static uintptr_t g_message_site;
 static uint32_t g_message_stub;
@@ -64,23 +65,7 @@ static void log_text(const char *text) {
 }
 
 static int readable(uintptr_t addr, size_t size) {
-    MEMORY_BASIC_INFORMATION info;
-    uintptr_t end = addr + size;
-    if (!addr || end < addr) {
-        return 0;
-    }
-    while (addr < end) {
-        DWORD protect;
-        if (!VirtualQuery((void *)addr, &info, sizeof(info)) || info.State != MEM_COMMIT) {
-            return 0;
-        }
-        protect = info.Protect & 0xFF;
-        if ((info.Protect & PAGE_GUARD) || protect == PAGE_NOACCESS || protect == PAGE_EXECUTE) {
-            return 0;
-        }
-        addr = (uintptr_t)info.BaseAddress + info.RegionSize;
-    }
-    return 1;
+    return code_readable(addr, size);
 }
 
 static int mem_read32(void *ctx, uint32_t addr, uint32_t *value) {
@@ -108,14 +93,7 @@ static uint32_t read_u32(uint32_t addr) {
 }
 
 static int code_pointer(uint32_t addr) {
-    MEMORY_BASIC_INFORMATION info;
-    DWORD protect;
-    if (!addr || !VirtualQuery((void *)(uintptr_t)addr, &info, sizeof(info)) || info.State != MEM_COMMIT) {
-        return 0;
-    }
-    protect = info.Protect & 0xFF;
-    return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE ||
-           protect == PAGE_EXECUTE_WRITECOPY;
+    return code_executable(addr);
 }
 
 static uint32_t new_row(void *ctx, uint32_t template_row) {
@@ -181,53 +159,24 @@ static void free_items(void *ctx, uint32_t items) {
     }
 }
 
-static uint8_t *stub_space(size_t bytes) {
-    uint8_t *at;
-    if (!g_stubs) {
-        g_stubs = VirtualAlloc(NULL, STUB_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-        if (!g_stubs) {
-            return NULL;
-        }
+static const char *__cdecl message_override(uint32_t gmd, uint32_t index) {
+    if (index == BUTTON_CONFIG_ROW && gmd == g_option_message) {
+        return g_row_text;
     }
-    if (bytes > STUB_BYTES - g_stub_used) {
-        return NULL;
-    }
-    at = g_stubs + g_stub_used;
-    g_stub_used += (bytes + 15) & ~(size_t)15;
-    return at;
-}
-
-static int finish_stub(X86Stub *stub) {
-    if (stub->failed) {
-        return 0;
-    }
-    FlushInstructionCache(GetCurrentProcess(), stub->code, stub->len);
-    return 1;
-}
-
-static int patch_site(uintptr_t site, size_t length, uint32_t target) {
-    DWORD old_protect;
-    if (!VirtualProtect((void *)site, length, PAGE_EXECUTE_READWRITE, &old_protect)) {
-        return 0;
-    }
-    x86_patch_jmp((uint8_t *)site, (uint32_t)site, length, target);
-    VirtualProtect((void *)site, length, old_protect, &old_protect);
-    FlushInstructionCache(GetCurrentProcess(), (void *)site, length);
-    return 1;
+    return buttonconfig_message(gmd, index);
 }
 
 /* Revival rewrites the lookup's prologue at startup, so this chains to
- * whatever jump is there the first time the option window loads. */
+ * whatever jump is there the first time the option window loads. The lookup
+ * is a thiscall on sGUI taking (message file, index). */
 static void hook_message_lookup(void) {
-    static const uint8_t check_row[] = {0x81, 0x7C, 0x24, 0x08};
-    static const uint8_t load_file[] = {0x8B, 0x44, 0x24, 0x04, 0x3B, 0x05};
+    static const uint8_t push_args[] = {0x51, 0xFF, 0x74, 0x24, 0x0C, 0xFF, 0x74, 0x24, 0x0C};
+    static const uint8_t after[] = {0x83, 0xC4, 0x08, 0x59, 0x85, 0xC0};
     static const uint8_t ret8[] = {0xC2, 0x08, 0x00};
     uint32_t previous;
-    uint8_t mov_eax = 0xB8;
     uint8_t *code;
     X86Stub stub;
     size_t to_chain;
-    size_t to_chain2;
     if (g_message_stub) {
         return;
     }
@@ -237,26 +186,21 @@ static void hook_message_lookup(void) {
         return;
     }
     previous = x86_rel_target((const uint8_t *)(g_message_site + 1), (uint32_t)g_message_site + 1);
-    code = stub_space(64);
+    code = code_stub_space(64);
     if (!code) {
         g_message_stub = 1;
         return;
     }
     x86_init(&stub, code, 64, (uint32_t)(uintptr_t)code);
-    x86_bytes(&stub, check_row, sizeof(check_row));
-    x86_u32(&stub, BUTTON_CONFIG_ROW);
-    to_chain = x86_jcc_forward(&stub, X86_JNE);
-    x86_bytes(&stub, load_file, sizeof(load_file));
-    x86_u32(&stub, (uint32_t)(uintptr_t)&g_option_message);
-    to_chain2 = x86_jcc_forward(&stub, X86_JNE);
-    x86_bytes(&stub, &mov_eax, 1);
-    x86_u32(&stub, (uint32_t)(uintptr_t)g_row_text);
+    x86_bytes(&stub, push_args, sizeof(push_args));
+    x86_call(&stub, (uint32_t)(uintptr_t)message_override);
+    x86_bytes(&stub, after, sizeof(after));
+    to_chain = x86_jcc_forward(&stub, X86_JE);
     x86_bytes(&stub, ret8, sizeof(ret8));
     x86_bind(&stub, to_chain);
-    x86_bind(&stub, to_chain2);
     x86_jmp(&stub, previous);
     g_message_stub = (uint32_t)(uintptr_t)code;
-    if (!finish_stub(&stub) || !patch_site(g_message_site, SIG_GUI_MESSAGE_HOOK_LEN, g_message_stub)) {
+    if (!code_finish_stub(&stub) || !code_patch_jmp(g_message_site, SIG_GUI_MESSAGE_HOOK_LEN, g_message_stub)) {
         log_text("button config: could not hook the message lookup");
         return;
     }
@@ -289,15 +233,24 @@ static void __cdecl on_option_loaded(uint32_t gui) {
     }
 }
 
-static void __cdecl on_button_config(void) {
-    log_text("button config: opening the controller actions menu");
+/* Returns nonzero to continue into the client's Key Config opener. */
+static uint32_t __cdecl on_button_config(void) {
+    if (g_key_config_resume && buttonconfig_begin()) {
+        return 1;
+    }
+    log_text("button config: opening the controller overlay");
     ingamemenu_request_open();
+    return 0;
+}
+
+static void __cdecl on_key_config(void) {
+    buttonconfig_end();
 }
 
 static int build_load_stub(void) {
     static const uint8_t prologue[] = {0x83, 0xC4, 0x0C, 0x60, 0x56};
     static const uint8_t epilogue[] = {0x83, 0xC4, 0x04, 0x61, 0x84, 0xC0};
-    uint8_t *code = stub_space(48);
+    uint8_t *code = code_stub_space(48);
     X86Stub stub;
     if (!code) {
         return 0;
@@ -307,7 +260,7 @@ static int build_load_stub(void) {
     x86_call(&stub, (uint32_t)(uintptr_t)on_option_loaded);
     x86_bytes(&stub, epilogue, sizeof(epilogue));
     x86_jmp(&stub, (uint32_t)(g_load_site + SIG_OPTION_LOAD_HOOK_LEN));
-    return finish_stub(&stub) && patch_site(g_load_site, SIG_OPTION_LOAD_HOOK_LEN, (uint32_t)(uintptr_t)code);
+    return code_finish_stub(&stub) && code_patch_jmp(g_load_site, SIG_OPTION_LOAD_HOOK_LEN, (uint32_t)(uintptr_t)code);
 }
 
 static int build_label_stub(void) {
@@ -316,7 +269,7 @@ static int build_label_stub(void) {
     uint8_t dec_eax = 0x48;
     uint8_t mov_ebx = 0xBB;
     uint32_t back = (uint32_t)(g_label_site + SIG_OPTION_LABEL_HOOK_LEN);
-    uint8_t *code = stub_space(64);
+    uint8_t *code = code_stub_space(64);
     X86Stub stub;
     size_t to_customize;
     size_t to_customize2;
@@ -339,16 +292,18 @@ static int build_label_stub(void) {
     x86_bytes(&stub, &mov_ebx, 1);
     x86_u32(&stub, g_label_customize);
     x86_jmp(&stub, back);
-    return finish_stub(&stub) && patch_site(g_label_site, SIG_OPTION_LABEL_HOOK_LEN, (uint32_t)(uintptr_t)code);
+    return code_finish_stub(&stub) && code_patch_jmp(g_label_site, SIG_OPTION_LABEL_HOOK_LEN, (uint32_t)(uintptr_t)code);
 }
 
 static int build_press_stub(void) {
     static const uint8_t sub_eax_2[] = {0x83, 0xE8, 0x02};
     static const uint8_t cmp_row[] = {0x81, 0x38};
+    static const uint8_t keep_eax[] = {0x89, 0x44, 0x24, 0x1C};
+    static const uint8_t test_eax[] = {0x85, 0xC0};
     uint8_t load_slot[] = {0x8B, 0x44, 0x24, g_press_disp};
     uint8_t pushad = 0x60;
     uint8_t popad = 0x61;
-    uint8_t *code = stub_space(64);
+    uint8_t *code = code_stub_space(64);
     X86Stub stub;
     if (!code) {
         return 0;
@@ -362,9 +317,47 @@ static int build_press_stub(void) {
     x86_jcc(&stub, X86_JNE, g_press_skip);
     x86_bytes(&stub, &pushad, 1);
     x86_call(&stub, (uint32_t)(uintptr_t)on_button_config);
+    x86_bytes(&stub, keep_eax, sizeof(keep_eax));
     x86_bytes(&stub, &popad, 1);
-    x86_jmp(&stub, g_press_skip);
-    return finish_stub(&stub) && patch_site(g_press_site, SIG_OPTION_PRESS_HOOK_LEN, (uint32_t)(uintptr_t)code);
+    x86_bytes(&stub, test_eax, sizeof(test_eax));
+    x86_jcc(&stub, X86_JE, g_press_skip);
+    x86_jmp(&stub, g_key_config_resume);
+    return code_finish_stub(&stub) && code_patch_jmp(g_press_site, SIG_OPTION_PRESS_HOOK_LEN, (uint32_t)(uintptr_t)code);
+}
+
+/* The Key Config row clears Button Config mode, then both rows run the
+ * opener's first instruction, which the jmp here replaced. */
+static int build_key_config_stub(void) {
+    uint8_t pushad = 0x60;
+    uint8_t popad = 0x61;
+    uint8_t *code = code_stub_space(48);
+    X86Stub stub;
+    if (!code) {
+        return 0;
+    }
+    x86_init(&stub, code, 48, (uint32_t)(uintptr_t)code);
+    x86_bytes(&stub, &pushad, 1);
+    x86_call(&stub, (uint32_t)(uintptr_t)on_key_config);
+    x86_bytes(&stub, &popad, 1);
+    g_key_config_resume = x86_here(&stub);
+    x86_bytes(&stub, (const void *)g_key_config_site, SIG_KEY_CONFIG_OPEN_HOOK_LEN);
+    x86_jmp(&stub, (uint32_t)(g_key_config_site + SIG_KEY_CONFIG_OPEN_HOOK_LEN));
+    if (!code_finish_stub(&stub) ||
+        !code_patch_jmp(g_key_config_site, SIG_KEY_CONFIG_OPEN_HOOK_LEN, (uint32_t)(uintptr_t)code)) {
+        g_key_config_resume = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static void find_key_config_site(uintptr_t press_hit) {
+    int8_t rel = *(const int8_t *)(press_hit + SIG_OPTION_PRESS_KEY_CONFIG_REL);
+    uintptr_t site = press_hit + SIG_OPTION_PRESS_KEY_CONFIG_REL + 1 + rel;
+    if (!readable(site, 24) || code_find((const uint8_t *)site, 24, SIG_KEY_CONFIG_OPEN, 0) != 0) {
+        log_text("button config: Key Config opener not found, Customize opens the controller overlay");
+        return;
+    }
+    g_key_config_site = site;
 }
 
 static int loads_option_messages(uintptr_t hit, void *ctx) {
@@ -417,6 +410,11 @@ void optionmenu_install(void (*log)(const char *line)) {
     g_press_disp = *(const uint8_t *)(hit + SIG_OPTION_PRESS_SLOT_DISP);
     g_press_skip = x86_rel_target((const uint8_t *)(hit + SIG_OPTION_PRESS_SKIP_REL),
                                   (uint32_t)(hit + SIG_OPTION_PRESS_SKIP_REL));
+    find_key_config_site(hit);
+    buttonconfig_install(log);
+    if (g_key_config_site && !build_key_config_stub()) {
+        log_text("button config: could not hook the Key Config opener, Customize opens the controller overlay");
+    }
     if (!build_label_stub() || !build_press_stub() || !build_load_stub()) {
         log_text("button config: could not patch the option window");
         return;

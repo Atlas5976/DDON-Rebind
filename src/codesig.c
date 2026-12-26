@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#define SIG_MAX 64
+#define SIG_MAX 192
 
 static int hex_digit(char c) {
     if (c >= '0' && c <= '9') {

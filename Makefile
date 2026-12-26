@@ -14,8 +14,8 @@ LITE_CFLAGS := $(MINGW_CFLAGS) -DPADBIND_LITE
 CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c src/menutable.c src/x86stub.c
 HOOK := src/runtime.c src/gamehook.c src/ingamemenu.c src/inputhook.c
 ASI_HOOK := $(HOOK) src/padimports.c
-FULL_HOOK := $(HOOK) src/padimports.c src/optionmenu.c
-HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h src/padimports.h
+FULL_HOOK := $(HOOK) src/padimports.c src/optionmenu.c src/buttonconfig.c src/codepatch.c
+HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h src/padimports.h src/buttonconfig.h src/codepatch.h src/runtime.h src/inputsplit.h
 
 .PHONY: all test windows full linux lite clean
 

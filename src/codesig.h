@@ -55,6 +55,75 @@ extern "C" {
 #define SIG_GUI_MESSAGE "E9 ?? ?? ?? ?? 90 90 75 08 B8 ?? ?? ?? ?? C2 08 00 56 8B 74 24 08 85 F6"
 #define SIG_GUI_MESSAGE_HOOK_LEN 5
 
+/* The option press dispatcher's Key Config branch (row 0x156) loads the menu
+ * system singleton before opening cMenuKeyConfig. */
+#define SIG_OPTION_PRESS_KEY_CONFIG_REL 23
+#define SIG_KEY_CONFIG_OPEN "8B 0D ?? ?? ?? ?? 8D 86 ?? ?? ?? ?? 50 8D 89 ?? ?? ?? ?? E8"
+#define SIG_KEY_CONFIG_OPEN_HOOK_LEN 6
+
+/* cMenuKeyConfig::showGUI(uGUIKeyConfig&): hands the window its category
+ * list, key list and event handler, then shows it. */
+#define SIG_KC_SHOW                                                                                                \
+    "83 EC 24 53 55 8B 6C 24 30 56 8B F1 8B CD 89 74 24 0C 32 DB E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 8B 86 80 00 " \
+    "00 00 89 44 24 18 57 8D 44 24 14 8D 9E 84 00 00 00 50 8B CD C7 44 24 18 ?? ?? ?? ?? 89 5C 24 1C E8 ?? ?? ?? ?? " \
+    "8B CD E8 ?? ?? ?? ?? 8B CD 8B F8 E8 ?? ?? ?? ?? 8B CD 8B F0 E8 ?? ?? ?? ?? 89 44 24 28 8D 44 24 20 50 8B CD C7 " \
+    "44 24 24 ?? ?? ?? ?? 89 5C 24 28 89 74 24 30 89 7C 24 34 E8 ?? ?? ?? ?? 8B 44 24 10 83 C0 7C 50 8B CD E8 ?? ?? " \
+    "?? ?? 8B CD E8"
+#define SIG_KC_SHOW_HOOK_LEN 5
+#define SIG_KC_SHOW_IS_SHOWABLE 0x15
+#define SIG_KC_SHOW_SET_CATEGORIES 0x46
+#define SIG_KC_SHOW_SET_KEYS 0x83
+#define SIG_KC_SHOW_SET_HANDLER 0x92
+#define SIG_KC_SHOW_SHOW 0x99
+#define KC_MENU_HANDLER 0x7Cu
+
+/* uGUIKeyConfig input mode update: waits for the key to assign. The cancel
+ * path names setMode and the key list's setKey. */
+#define SIG_KC_MOVE_INPUT                                                                                          \
+    "83 EC 24 53 56 57 8B F9 8B 0D ?? ?? ?? ?? 8B 81 ?? ?? 00 00 C1 E0 0A 8B B4 08 ?? ?? 00 00 8B 01 FF 50 30 85 C6 " \
+    "74 ?? 6A 03 8B CF E8 ?? ?? ?? ?? 8B 8F 90 24 00 00 66 8B 97 C0 25 00 00 66 8B B7 C2 25 00 00 85 C9 74 ?? 8B 89 " \
+    "A8 06 00 00 51 8B C4 51 66 89 10 8D 8F 70 23 00 00 66 89 70 02 E8"
+#define SIG_KC_MOVE_INPUT_HOOK_LEN 5
+#define SIG_KC_MOVE_INPUT_SET_MODE 0x2C
+#define SIG_KC_MOVE_INPUT_SET_KEY 0x60
+
+/* Input mode's undo record push: slot 0x259 + category (0 past three). */
+#define SIG_KC_UNDO_PUSH                                                                                           \
+    "83 FB 03 1B C0 23 C3 8D 88 59 02 00 00 8B 44 24 20 C1 E1 04 03 CF 51 8B D4 66 89 02 66 8B 87 C2 25 00 00 66 89 " \
+    "42 02 E8"
+#define SIG_KC_UNDO_PUSH_CALL 0x28
+
+/* uGUIKeyConfig::cKeySettingItem::setKey(Key): formats the key column. */
+#define SIG_KC_ROW_KEY "83 EC 44 8B 44 24 48 56 8B F1 C6 44 24 08 00 C7 44 24 04 00 00 00 00 66 85 C0 74"
+#define SIG_KC_ROW_KEY_HOOK_LEN 7
+#define SIG_KC_ROW_TEXT "8B 4E 48 85 C9 74 ?? 8D 54 24 08 8D 72 01 8D 49 00 8A 02 42 84 C0 75 F9 2B D6 52 8D 44 24 0C 50 E8"
+#define SIG_KC_ROW_TEXT_CALL 0x21
+#define KC_ROW_MESSAGE 0x48u
+
+/* uGUIKeyConfig::setDefaultTexts fills the sort pulldown from a message id
+ * table, then sets how many entries it shows. */
+#define SIG_KC_SORT_FILL                                                                                           \
+    "33 F6 8D A4 24 00 00 00 00 FF B6 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? FF B7 ?? ?? 00 00 E8 ?? ?? ?? ?? 6A 01 50 8D 8F " \
+    "?? ?? 00 00 E8 ?? ?? ?? ?? 83 C6 04 83 FE ?? 72 ?? 6A ?? 8D 8F ?? ?? 00 00 E8 ?? ?? ?? ?? 5F 5E 5D 5B 83 C4 1C C3"
+#define SIG_KC_SORT_FILL_HOOK_LEN 9
+#define SIG_KC_SORT_FILL_PULLDOWN 37
+#define SIG_KC_SORT_FILL_ADD 42
+#define SIG_KC_SORT_FILL_VISIBLE 63
+#define SIG_KC_SORT_FILL_DONE 67
+
+/* uGUIKeyConfig::setKeyListKeysAndStates(const cKeyListItems&). */
+#define SIG_KC_REFRESH_KEYS "83 EC 10 53 55 56 57 8B F9 80 BF 9F 03 00 00 00 0F 84"
+
+/* sInputManager::setJobId(JOB_ENUM). The byte before the real entry is
+ * filler the epilogue never pops. */
+#define SIG_SET_JOB "55 81 EC 04 01 00 00 56 57 8B BC 24 10 01 00 00 8B F1 8D 47 FF 83 F8 0A 0F 87"
+#define SIG_SET_JOB_HOOK 1
+#define SIG_SET_JOB_HOOK_LEN 6
+
+/* GUI message lookup by key; its call names rGUIMessage::getIndex. */
+#define SIG_MESSAGE_BY_KEY "56 8B 74 24 08 85 F6 75 09 B8 ?? ?? ?? ?? 5E C2 08 00 FF 74 24 0C 8B CE E8"
+#define SIG_MESSAGE_BY_KEY_INDEX 0x19
+
 long code_find(const uint8_t *data, size_t size, const char *pattern, size_t start);
 int code_find_unique(const uint8_t *data, size_t size, const char *pattern, size_t *offset);
 

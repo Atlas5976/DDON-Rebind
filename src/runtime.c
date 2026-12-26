@@ -19,6 +19,13 @@ static volatile LONG g_standby;
 static PadState g_pad_now;
 static PadState g_pad_before;
 static int g_pad_seen;
+static volatile LONG g_job;
+
+static void apply_locked(void) {
+    static PadConfig merged;
+    pad_config_for_vocation(&g_cfg, (int)g_job, &merged);
+    gamehook_set_config(&merged);
+}
 
 static void config_path(void) {
     char module_path[MAX_PATH];
@@ -74,7 +81,7 @@ void pad_runtime_reload(void) {
         pad_config_save(g_path, &loaded);
     }
     g_cfg = loaded;
-    gamehook_set_config(&g_cfg);
+    apply_locked();
     read_stamp(&g_stamp);
 }
 
@@ -138,7 +145,7 @@ int pad_runtime_bind_action(int action, PadChord chord) {
         LeaveCriticalSection(&g_lock);
         return 0;
     }
-    gamehook_set_config(&g_cfg);
+    apply_locked();
     read_stamp(&g_stamp);
     {
         char line[96];
@@ -161,7 +168,7 @@ int pad_runtime_set_option(int option, int value) {
         LeaveCriticalSection(&g_lock);
         return 0;
     }
-    gamehook_set_config(&g_cfg);
+    apply_locked();
     read_stamp(&g_stamp);
     {
         char line[96];
@@ -171,6 +178,54 @@ int pad_runtime_set_option(int option, int value) {
     }
     LeaveCriticalSection(&g_lock);
     return 1;
+}
+
+int pad_runtime_copy_config(PadConfig *out) {
+    if (!g_ready || !out || !pad_runtime_config()) {
+        return 0;
+    }
+    EnterCriticalSection(&g_lock);
+    *out = g_cfg;
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
+int pad_runtime_edit(int (*edit)(PadConfig *cfg, void *ctx), void *ctx) {
+    static PadConfig next;
+    if (!g_ready || !edit || !pad_runtime_config()) {
+        return 0;
+    }
+    EnterCriticalSection(&g_lock);
+    next = g_cfg;
+    if (!edit(&next, ctx)) {
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    if (!pad_config_save(g_path, &next)) {
+        LeaveCriticalSection(&g_lock);
+        return 0;
+    }
+    g_cfg = next;
+    apply_locked();
+    read_stamp(&g_stamp);
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
+int pad_runtime_job(void) {
+    return (int)g_job;
+}
+
+void pad_runtime_set_job(int job) {
+    char line[64];
+    if (job < 0 || job > PAD_VOC_COUNT || InterlockedExchange(&g_job, job) == job || !g_ready) {
+        return;
+    }
+    EnterCriticalSection(&g_lock);
+    apply_locked();
+    LeaveCriticalSection(&g_lock);
+    snprintf(line, sizeof(line), "vocation is now %s", job ? pad_voc_name(job) : "unknown");
+    pad_runtime_log(line);
 }
 
 static void remember_pad(const XINPUT_STATE *state, int visible) {

@@ -16,5 +16,11 @@ int pad_runtime_apply_keystroke(XINPUT_KEYSTROKE *keystroke);
 int pad_runtime_bind_action(int action, PadChord chord);
 int pad_runtime_set_option(int option, int value);
 void pad_runtime_log(const char *text);
+int pad_runtime_copy_config(PadConfig *out);
+/* Runs edit on a copy of the stored config, then saves and applies it when
+ * edit returns nonzero. */
+int pad_runtime_edit(int (*edit)(PadConfig *cfg, void *ctx), void *ctx);
+int pad_runtime_job(void);
+void pad_runtime_set_job(int job);
 
 #endif

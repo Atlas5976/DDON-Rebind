@@ -15,6 +15,8 @@ enum {
 
 int pad_bind_query(const PadBind *bind, int get_type, const PadState *now, const PadState *before,
                    int trigger_threshold);
+/* The pad binding a client key-custom entry holds. */
+int key_snap_bind(const KeyEntrySnap *snap, const KeyMasks *masks, PadBind *bind);
 int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type, const PadState *now,
                    const PadState *before, int trigger_threshold);
 

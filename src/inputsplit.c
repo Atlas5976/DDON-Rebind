@@ -55,18 +55,28 @@ int pad_bind_query(const PadBind *bind, int get_type, const PadState *now, const
     }
 }
 
-int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type, const PadState *now,
-                   const PadState *before, int trigger_threshold) {
-    PadBind bind;
-    if (!chord_from_snap(snap, masks, &bind.chord[0])) {
+int key_snap_bind(const KeyEntrySnap *snap, const KeyMasks *masks, PadBind *bind) {
+    if (!bind) {
         return 0;
     }
-    bind.chord[1].buttons = 0;
+    bind->chord[1].buttons = 0;
+    if (!chord_from_snap(snap, masks, &bind->chord[0])) {
+        return 0;
+    }
     if (snap->pad2 && (snap->flag & 0x0100u)) {
         KeyEntrySnap second = *snap;
         second.pad = snap->pad2;
         second.flag = (uint16_t)(snap->flag >> 8);
-        chord_from_snap(&second, masks, &bind.chord[1]);
+        chord_from_snap(&second, masks, &bind->chord[1]);
+    }
+    return 1;
+}
+
+int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type, const PadState *now,
+                   const PadState *before, int trigger_threshold) {
+    PadBind bind;
+    if (!key_snap_bind(snap, masks, &bind)) {
+        return 0;
     }
     return pad_bind_query(&bind, get_type, now, before, trigger_threshold);
 }

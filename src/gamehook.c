@@ -41,6 +41,8 @@ static PadConfig g_pub_cfg;
 static KeyMasks g_pub_masks;
 static KeyEntrySnap g_pub_touch;
 static ChordTable g_pub_chords;
+static PadBind g_pub_defaults[PAD_ACT_COUNT];
+static uint8_t g_pub_default_ready[PAD_ACT_COUNT];
 static int g_pub_ready;
 static char g_log_path[MAX_PATH];
 static HANDLE g_thread;
@@ -759,12 +761,26 @@ static void publish_snapshot(void) {
     }
     {
         ChordTable chords;
+        PadBind defaults[PAD_ACT_COUNT];
+        uint8_t default_ready[PAD_ACT_COUNT];
+        int action;
+        memset(defaults, 0, sizeof(defaults));
+        memset(default_ready, 0, sizeof(default_ready));
         if (g_masks_ready && g_table_count > 0) {
             chord_table_build(&chords, &g_cfg, &g_masks, g_tables[0].original);
+            for (action = 0; action < PAD_ACT_COUNT; action++) {
+                int kb = pad_action_kb(action);
+                if (kb >= 0 && kb < KEY_TABLE_LEN) {
+                    default_ready[action] =
+                        (uint8_t)key_snap_bind(&g_tables[0].original[kb], &g_masks, &defaults[action]);
+                }
+            }
         } else {
             memset(&chords, 0, sizeof(chords));
         }
         EnterCriticalSection(&g_pub_lock);
+        memcpy(g_pub_defaults, defaults, sizeof(defaults));
+        memcpy(g_pub_default_ready, default_ready, sizeof(default_ready));
         g_pub_cfg = g_cfg;
         g_pub_masks = g_masks;
         g_pub_touch = g_touch_original;
@@ -1282,6 +1298,18 @@ int gamehook_copy_chords(ChordTable *chords) {
     *chords = g_pub_chords;
     LeaveCriticalSection(&g_pub_lock);
     return chords->ready;
+}
+
+int gamehook_default_bind(int action, PadBind *out) {
+    int ready;
+    if (!out || !g_lock_ready || action < 0 || action >= PAD_ACT_COUNT) {
+        return 0;
+    }
+    EnterCriticalSection(&g_pub_lock);
+    *out = g_pub_defaults[action];
+    ready = g_pub_default_ready[action];
+    LeaveCriticalSection(&g_pub_lock);
+    return ready;
 }
 
 void gamehook_stop(void) {
