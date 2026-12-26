@@ -120,6 +120,17 @@ extern "C" {
 #define SIG_SET_JOB_HOOK 1
 #define SIG_SET_JOB_HOOK_LEN 6
 
+/* uGUIOption hands the player's job to setJobId when it applies settings:
+ * the player manager global, its player getter (thiscall), the player's
+ * ready flag at +0x10 bit 0, and the job getter (cdecl, player argument). */
+#define SIG_PLAYER_JOB                                                                                             \
+    "8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 5E 5B 85 C0 74 1E F6 40 10 01 74 18 50 E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 0F B6 C0 " \
+    "83 C4 04 50 E8"
+#define SIG_PLAYER_JOB_MANAGER 2
+#define SIG_PLAYER_JOB_PLAYER 7
+#define SIG_PLAYER_JOB_GET 25
+#define PLAYER_READY_FLAGS 0x10u
+
 /* GUI message lookup by key; its call names rGUIMessage::getIndex. */
 #define SIG_MESSAGE_BY_KEY "56 8B 74 24 08 85 F6 75 09 B8 ?? ?? ?? ?? 5E C2 08 00 FF 74 24 0C 8B CE E8"
 #define SIG_MESSAGE_BY_KEY_INDEX 0x19

@@ -22,5 +22,7 @@ int pad_runtime_copy_config(PadConfig *out);
 int pad_runtime_edit(int (*edit)(PadConfig *cfg, void *ctx), void *ctx);
 int pad_runtime_job(void);
 void pad_runtime_set_job(int job);
+/* hook runs on each controller poll the game makes, on the game's thread. */
+void pad_runtime_set_poll_hook(void (*hook)(void));
 
 #endif

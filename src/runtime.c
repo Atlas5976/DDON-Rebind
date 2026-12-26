@@ -20,6 +20,7 @@ static PadState g_pad_now;
 static PadState g_pad_before;
 static int g_pad_seen;
 static volatile LONG g_job;
+static void (*volatile g_poll_hook)(void);
 
 static void apply_locked(void) {
     static PadConfig merged;
@@ -247,10 +248,18 @@ static void remember_pad(const XINPUT_STATE *state, int visible) {
     }
 }
 
+void pad_runtime_set_poll_hook(void (*hook)(void)) {
+    g_poll_hook = hook;
+}
+
 void pad_runtime_apply_state(XINPUT_STATE *state) {
     int visible;
+    void (*hook)(void) = g_poll_hook;
     if (!g_ready) {
         return;
+    }
+    if (hook) {
+        hook();
     }
     pad_runtime_config();
     visible = state && !ingamemenu_captures_input();

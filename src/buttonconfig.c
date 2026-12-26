@@ -69,6 +69,8 @@ typedef void(THISCALL *ListReleaseFn)(uint32_t list);
 typedef void(THISCALL *PopupResetFn)(uint32_t popup);
 typedef void(THISCALL *PopupOpenFn)(uint32_t popup, uint32_t gui);
 typedef void(THISCALL *GuiLockFn)(uint32_t gui, uint32_t locked);
+typedef uint32_t(THISCALL *PlayerFn)(uint32_t manager);
+typedef uint8_t(__cdecl *PlayerJobFn)(uint32_t player);
 
 typedef struct UndoRecord {
     int valid;
@@ -142,6 +144,9 @@ static uint32_t g_popup_root;
 static uint32_t g_popup_offset;
 static int32_t g_menu_state_disp;
 static uint32_t g_menu_state_popup;
+static uint32_t g_player_root;
+static PlayerFn g_player;
+static PlayerJobFn g_player_job;
 static int g_sub_menu_ready;
 static int g_sub_cat;
 static int g_sub_row;
@@ -817,6 +822,31 @@ static void __cdecl job_changed(uint32_t job) {
     }
 }
 
+#define JOB_POLL_MS 500u
+
+/* setJobId only runs on a job change or when System Config applies, so the
+ * job the player logs in with is read the way uGUIOption reads it. */
+static void poll_job(void) {
+    static DWORD last;
+    DWORD now = GetTickCount();
+    uint32_t manager;
+    uint32_t player;
+    if (now - last < JOB_POLL_MS) {
+        return;
+    }
+    last = now;
+    manager = code_read_u32(g_player_root);
+    if (!manager) {
+        return;
+    }
+    player = g_player(manager);
+    if (!player || !code_readable(player + PLAYER_READY_FLAGS, 1) ||
+        !(*(volatile uint8_t *)(uintptr_t)(player + PLAYER_READY_FLAGS) & 1u)) {
+        return;
+    }
+    job_changed(g_player_job(player));
+}
+
 static int message_kind(uint32_t gmd) {
     unsigned i;
     int kind = MESSAGES_OTHER;
@@ -1091,6 +1121,19 @@ static void install_sub_menu(void) {
     g_sub_menu_ready = 1;
 }
 
+static void install_job_poll(void) {
+    uintptr_t hit = 0;
+    if (!find_one("player job", SIG_PLAYER_JOB, &hit)) {
+        log_text("button config: the vocation is known after a job change or System Config closes");
+        return;
+    }
+    g_player_root = *(const uint32_t *)(hit + SIG_PLAYER_JOB_MANAGER);
+    g_player = (PlayerFn)(uintptr_t)call_target(hit, SIG_PLAYER_JOB_PLAYER);
+    g_player_job = (PlayerJobFn)(uintptr_t)call_target(hit, SIG_PLAYER_JOB_GET);
+    pad_runtime_set_poll_hook(poll_job);
+    log_text("button config: reading the player's vocation");
+}
+
 void buttonconfig_install(void (*log)(const char *line)) {
     uintptr_t show = 0;
     uintptr_t move = 0;
@@ -1114,6 +1157,7 @@ void buttonconfig_install(void (*log)(const char *line)) {
     if (find_one("input manager vocation", SIG_SET_JOB, &job) && hook_set_job(job)) {
         log_text("button config: following the player's vocation");
     }
+    install_job_poll();
     if (!find_one("key config show", SIG_KC_SHOW, &show) || !find_one("key config input", SIG_KC_MOVE_INPUT, &move) ||
         !find_one("key config undo", SIG_KC_UNDO_PUSH, &undo) || !find_one("key config row", SIG_KC_ROW_KEY, &row) ||
         !find_one("key config row text", SIG_KC_ROW_TEXT, &text) ||

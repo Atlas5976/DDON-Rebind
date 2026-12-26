@@ -75,6 +75,7 @@ static int g_logged_pad_scan;
 static int g_logged_pads;
 static int g_scan_done;
 static int g_tables_at_pass;
+static int g_rescanning;
 static int g_logged_reject;
 static int g_pad_done;
 static int g_pads_at_pass;
@@ -663,9 +664,14 @@ static uintptr_t scan_pointer_bytes(uintptr_t cursor, uintptr_t end, DWORD start
 
 static void finish_scan_pass(void) {
     char line[220];
+    int finished_phase = g_scan_phase;
     if (g_scan_phase == 0) {
         g_header_passes++;
-        if (g_table_count == 0 && g_header_passes >= 3 && g_scan_length_hits > 0) {
+        if (g_masks_ready) {
+            /* Rebuilt tables may only be reachable through pointer arrays,
+             * so a rescan always runs both passes. */
+            g_scan_phase = 1;
+        } else if (g_table_count == 0 && g_header_passes >= 3 && g_scan_length_hits > 0) {
             g_scan_phase = 1;
             log_line("header scan found no action table, checking pointer arrays");
         }
@@ -673,9 +679,14 @@ static void finish_scan_pass(void) {
         g_scan_phase = 0;
     }
     g_scan_addr = 0x10000;
-    if (g_masks_ready) {
+    if (g_masks_ready && finished_phase == 1) {
         if (g_table_count == g_tables_at_pass) {
             g_scan_done = 1;
+            if (g_rescanning) {
+                snprintf(line, sizeof(line), "rescan finished with %d action tables", g_table_count);
+                log_line(line);
+                g_rescanning = 0;
+            }
         }
         g_tables_at_pass = g_table_count;
     }
@@ -1067,6 +1078,7 @@ static void drop_table(int index) {
     g_table_count--;
     g_tables_at_pass = g_table_count;
     g_scan_done = 0;
+    g_rescanning = 1;
 }
 
 static void apply_all(const PadConfig *cfg) {
