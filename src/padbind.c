@@ -219,6 +219,8 @@ const char *pad_action_label(int action) {
     return k_actions[action].label;
 }
 
+#define KEYBOARD_ONLY_HINT "Keyboard only: the client reads this from the keyboard, never the controller."
+
 const char *pad_action_hint(int action) {
     static const char *const hints[PAD_ACT_COUNT] = {
         "Makes your character jump.",
@@ -245,12 +247,12 @@ const char *pad_action_hint(int action) {
         "Priest: Field Shift\nShield Sage: Force Burst\nSpirit Lancer: Attack Boost\nHigh Scepter: Ruin Blade",
         "Sorcerer: Back Move\nWarrior: Brace\nAlchemist: Alchemical Fuga\nSpirit Lancer: Scáth Move",
         "Seeker: Forward Roll\nHigh Scepter: Dodge Counter Slash",
-        "Keyboard only: the client reads this from the keyboard, never the controller. On a controller, Seeker throws the rope with Job action 12 while holding Rope Stance.",
+        KEYBOARD_ONLY_HINT " On a controller, Seeker throws the rope with Job action 12 while holding Rope Stance.",
         "Alchemist: Change Elixir",
         "Fighter: Lock-on\nSeeker: Lock-on\nHunter: Lock-on\nPriest: Lock-on\nShield Sage: Lock-on\nSorcerer: Lock-on\nWarrior: Lock-on\nElement Archer: Lock-on\nAlchemist: Lock-on\nSpirit Lancer: Lock-on\nHigh Scepter: Lock-on",
-        "Keyboard only: the client reads this from the keyboard, never the controller.",
+        KEYBOARD_ONLY_HINT,
         "Seeker: Throw Rope (while holding Rope Stance)\nHunter: Loose\nElement Archer: Seeker / True Aid Arrow\nHigh Scepter: Will Marker (while holding Will Stance)",
-        "Keyboard only: the client reads this from the keyboard, never the controller. On a controller the palettes change stance.",
+        KEYBOARD_ONLY_HINT " On a controller the palettes change stance.",
         "Hunter: Reload\nElement Archer: Magick Eye Transference",
         "Hunter: Switch Arrows\nElement Archer: Healing Shroud",
         "Hunter: Keen Sight\nSorcerer: Chanting\nHigh Scepter: Camera control during Ruin Blade lock-on",

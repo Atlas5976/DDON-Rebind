@@ -2,6 +2,9 @@
 
 #include <string.h>
 
+/* The flag bits a slot's chords own: the low byte the first chord's, the high byte the second's. */
+#define KEY_CHORD_FLAGS 0x7F7Fu
+
 static const KeyLayout k_layouts[] = {
     {5, 12, 16, 20, 44},
     {5, 12, 14, 18, 44},
@@ -165,41 +168,28 @@ int key_entry_mirrors_primary(int action, int which, const KeyEntrySnap *origina
     return original[kb].pad == 0 && original[kb].pad2 == 0 && (original[primary].pad != 0 || original[primary].pad2 != 0);
 }
 
-/* cpInputPad reads CATAPULT_CANCEL into the bit after Linking Throw's, where
- * the keyboard input reads Linking Throw twice. */
-static const struct {
-    uint8_t kb;
-    uint8_t primary;
-} k_follow_ups[] = {
-    {0x1A, 0x19},
-};
-
-int key_follow_up_count(void) {
-    return (int)(sizeof(k_follow_ups) / sizeof(k_follow_ups[0]));
+int key_snap_equal(const KeyEntrySnap *left, const KeyEntrySnap *right) {
+    return left->flag == right->flag && left->pad == right->pad && left->pad2 == right->pad2;
 }
 
-int key_follow_up_at(int i) {
-    return i >= 0 && i < key_follow_up_count() ? k_follow_ups[i].kb : -1;
-}
-
-int key_follow_up_primary(int kb, const KeyEntrySnap *original) {
-    int i;
+int key_catapult_cancel_follows(const KeyEntrySnap *original) {
+    const KeyEntrySnap *own;
+    const KeyEntrySnap *linking;
     if (!original) {
-        return -1;
+        return 0;
     }
-    for (i = 0; i < key_follow_up_count(); i++) {
-        const KeyEntrySnap *own = &original[k_follow_ups[i].kb];
-        const KeyEntrySnap *primary = &original[k_follow_ups[i].primary];
-        if (k_follow_ups[i].kb != kb) {
-            continue;
-        }
-        if ((primary->pad || primary->pad2) && own->pad == primary->pad && own->pad2 == primary->pad2 &&
-            (own->flag & 0x7F7Fu) == (primary->flag & 0x7F7Fu)) {
-            return k_follow_ups[i].primary;
-        }
-        return -1;
-    }
-    return -1;
+    own = &original[KEY_CATAPULT_CANCEL];
+    linking = &original[KEY_LINKING_THROW];
+    return (linking->pad || linking->pad2) && own->pad == linking->pad && own->pad2 == linking->pad2 &&
+           (own->flag & KEY_CHORD_FLAGS) == (linking->flag & KEY_CHORD_FLAGS);
+}
+
+static KeyEntrySnap take_buttons(const KeyEntrySnap *snap, const KeyEntrySnap *from) {
+    KeyEntrySnap next = *snap;
+    next.pad = from->pad;
+    next.pad2 = from->pad2;
+    next.flag = (uint16_t)((snap->flag & (uint16_t)~KEY_CHORD_FLAGS) | (from->flag & KEY_CHORD_FLAGS));
+    return next;
 }
 
 static void assign_mask(KeyMasks *masks, int button, uint32_t mask) {
@@ -416,8 +406,29 @@ int key_effective_bind(const PadConfig *cfg, int action, const KeyMasks *masks, 
     return pad_effective_bind(cfg, action, snap_face_buttons(original_entry, masks), out ? out : &scratch);
 }
 
-static int apply_follow_ups(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
-                            const KeyEntrySnap *original);
+/* Runs after the action slots are written, so CATAPULT_CANCEL copies the
+ * buttons Linking Throw's slot now holds. */
+static int apply_catapult_cancel(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
+                                 const KeyEntrySnap *original) {
+    uint32_t object = 0;
+    uint32_t linking_object = 0;
+    KeyEntrySnap snap;
+    KeyEntrySnap from;
+    KeyEntrySnap next;
+    if (!original || !key_table_entry(mem, pointers, layout, KEY_CATAPULT_CANCEL, &object) ||
+        !key_read_entry(mem, object, layout, &snap)) {
+        return 1;
+    }
+    if (!key_catapult_cancel_follows(original)) {
+        next = original[KEY_CATAPULT_CANCEL];
+    } else if (key_table_entry(mem, pointers, layout, KEY_LINKING_THROW, &linking_object) &&
+               key_read_entry(mem, linking_object, layout, &from)) {
+        next = take_buttons(&snap, &from);
+    } else {
+        return 1;
+    }
+    return key_snap_equal(&next, &snap) || write_entry(mem, object, layout, &next);
+}
 
 int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
                     const KeyMasks *masks, const PadConfig *cfg,
@@ -452,13 +463,8 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
             }
             if (!key_effective_bind(cfg, action, masks, original ? &original[kb] : NULL, &effective)) {
                 if (key_entry_mirrors_primary(action, which, original)) {
-                    const KeyEntrySnap *primary = &original[pad_action_kb_at(action, 0)];
-                    next = snap;
-                    next.pad = primary->pad;
-                    next.pad2 = primary->pad2;
-                    next.flag = (uint16_t)((snap.flag & (uint16_t)~0x7F7Fu) | (primary->flag & 0x7F7Fu));
-                    if ((next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) &&
-                        !write_entry(mem, object, layout, &next)) {
+                    next = take_buttons(&snap, &original[pad_action_kb_at(action, 0)]);
+                    if (!key_snap_equal(&next, &snap) && !write_entry(mem, object, layout, &next)) {
                         return 0;
                     }
                     continue;
@@ -474,7 +480,7 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
             next = snap;
             next.pad = pad_chord_mask(bind->chord[0], masks);
             next.pad2 = 0;
-            next.flag = (uint16_t)(snap.flag & (uint16_t)~0x7F7Fu);
+            next.flag = (uint16_t)(snap.flag & (uint16_t)~KEY_CHORD_FLAGS);
             if (bind->chord[0].buttons != 0) {
                 next.flag |= pad_chord_flags(bind->chord[0], masks, 0);
             }
@@ -482,51 +488,12 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
                 next.pad2 = pad_chord_mask(bind->chord[1], masks);
                 next.flag |= pad_chord_flags(bind->chord[1], masks, 1);
             }
-            if (next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) {
-                if (!write_entry(mem, object, layout, &next)) {
-                    return 0;
-                }
+            if (!key_snap_equal(&next, &snap) && !write_entry(mem, object, layout, &next)) {
+                return 0;
             }
         }
     }
-    return apply_follow_ups(mem, pointers, layout, original);
-}
-
-/* Runs after the action slots are written, so a follow-up copies the buttons
- * its action's slot now holds. */
-static int apply_follow_ups(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,
-                            const KeyEntrySnap *original) {
-    int i;
-    for (i = 0; i < key_follow_up_count(); i++) {
-        int kb = key_follow_up_at(i);
-        int primary = key_follow_up_primary(kb, original);
-        uint32_t object = 0;
-        uint32_t primary_object = 0;
-        KeyEntrySnap snap;
-        KeyEntrySnap from;
-        KeyEntrySnap next;
-        if (!original || !key_table_entry(mem, pointers, layout, kb, &object) ||
-            !key_read_entry(mem, object, layout, &snap)) {
-            continue;
-        }
-        if (primary < 0) {
-            next = original[kb];
-        } else {
-            if (!key_table_entry(mem, pointers, layout, primary, &primary_object) ||
-                !key_read_entry(mem, primary_object, layout, &from)) {
-                continue;
-            }
-            next = snap;
-            next.pad = from.pad;
-            next.pad2 = from.pad2;
-            next.flag = (uint16_t)((snap.flag & (uint16_t)~0x7F7Fu) | (from.flag & 0x7F7Fu));
-        }
-        if ((next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) &&
-            !write_entry(mem, object, layout, &next)) {
-            return 0;
-        }
-    }
-    return 1;
+    return apply_catapult_cancel(mem, pointers, layout, original);
 }
 
 int key_restore_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout,

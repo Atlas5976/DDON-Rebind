@@ -16,6 +16,10 @@ extern "C" {
 #define KEY_TABLE_BASE_LEN 130
 #define KEY_TABLE_LEN 133
 #define KEY_OBJECT_SIZE 44
+#define KEY_LINKING_THROW 0x19
+/* cpInputPad reads CATAPULT_CANCEL into the bit after Linking Throw's, where
+ * the keyboard input reads Linking Throw twice. No Key Config row names it. */
+#define KEY_CATAPULT_CANCEL 0x1A
 #define PAD_SETTING_COUNT 57
 
 typedef struct KeyLayout {
@@ -51,12 +55,9 @@ int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout,
 int key_table_entry(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, int kb, uint32_t *object);
 /* An extra slot the game ships unbound follows its action's first slot while that action keeps its default. */
 int key_entry_mirrors_primary(int action, int which, const KeyEntrySnap *original);
-/* Slots the controller input reads beside an action's slot, which no Key Config
- * row names. One follows its action's slot while the client ships both on the
- * same buttons; key_follow_up_primary gives that slot, or -1. */
-int key_follow_up_count(void);
-int key_follow_up_at(int i);
-int key_follow_up_primary(int kb, const KeyEntrySnap *original);
+/* CATAPULT_CANCEL follows Linking Throw's slot while the client ships both on the same buttons. */
+int key_catapult_cancel_follows(const KeyEntrySnap *original);
+int key_snap_equal(const KeyEntrySnap *left, const KeyEntrySnap *right);
 int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks);
 int key_effective_bind(const PadConfig *cfg, int action, const KeyMasks *masks, const KeyEntrySnap *original_entry,
                        PadBind *out);

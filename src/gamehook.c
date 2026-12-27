@@ -915,10 +915,6 @@ static void scan_pad_tables(void) {
     }
 }
 
-static int snap_equal(const KeyEntrySnap *left, const KeyEntrySnap *right) {
-    return left->flag == right->flag && left->pad == right->pad && left->pad2 == right->pad2;
-}
-
 static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
@@ -941,12 +937,12 @@ static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
                 continue;
             }
             if (!table->wrote[kb]) {
-                if (!snap_equal(&live, &table->original[kb])) {
+                if (!key_snap_equal(&live, &table->original[kb])) {
                     table->original[kb] = live;
                 }
                 continue;
             }
-            if (!snap_equal(&live, &table->written[kb]) && !snap_equal(&live, &table->original[kb])) {
+            if (!key_snap_equal(&live, &table->written[kb]) && !key_snap_equal(&live, &table->original[kb])) {
                 table->original[kb] = live;
                 table->wrote[kb] = 0;
             }
@@ -961,32 +957,24 @@ static void log_follow_ups(void) {
         return;
     }
     original = g_tables[0].original;
-    if (key_follow_up_primary(0x1A, original) >= 0) {
+    if (key_catapult_cancel_follows(original)) {
         snprintf(line, sizeof(line),
                  "Linking Throw: its controller follow-up slot ships on the same buttons and follows the binding (%08lX)",
-                 (unsigned long)original[0x1A].pad);
+                 (unsigned long)original[KEY_CATAPULT_CANCEL].pad);
     } else {
         snprintf(line, sizeof(line),
                  "Linking Throw: its controller follow-up slot ships on its own buttons and keeps them (%08lX, Linking "
                  "Throw %08lX)",
-                 (unsigned long)original[0x1A].pad, (unsigned long)original[0x19].pad);
+                 (unsigned long)original[KEY_CATAPULT_CANCEL].pad, (unsigned long)original[KEY_LINKING_THROW].pad);
     }
     log_line(line);
 }
 
-static void remember_follow_up_writes(FoundTable *table) {
-    int i;
-    for (i = 0; i < key_follow_up_count(); i++) {
-        int kb = key_follow_up_at(i);
-        int primary = key_follow_up_primary(kb, table->original);
-        uint32_t object = 0;
-        table->wrote[kb] = 0;
-        if (primary < 0 || !table->wrote[primary] || !key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object)) {
-            continue;
-        }
-        if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
-            table->wrote[kb] = 1;
-        }
+static void remember_write(FoundTable *table, int kb) {
+    uint32_t object = 0;
+    if (key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object) &&
+        key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
+        table->wrote[kb] = 1;
     }
 }
 
@@ -996,7 +984,6 @@ static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
         int which;
         for (which = 0; which < pad_action_kb_count(action); which++) {
             int kb = pad_action_kb_at(action, which);
-            uint32_t object = 0;
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
                 continue;
             }
@@ -1005,15 +992,13 @@ static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
                 table->wrote[kb] = 0;
                 continue;
             }
-            if (!key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object)) {
-                continue;
-            }
-            if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
-                table->wrote[kb] = 1;
-            }
+            remember_write(table, kb);
         }
     }
-    remember_follow_up_writes(table);
+    table->wrote[KEY_CATAPULT_CANCEL] = 0;
+    if (table->wrote[KEY_LINKING_THROW] && key_catapult_cancel_follows(table->original)) {
+        remember_write(table, KEY_CATAPULT_CANCEL);
+    }
 }
 
 static void refresh_pad_defaults(FoundPad *pad, const uint32_t *setting, const PadConfig *cfg) {
@@ -1074,7 +1059,7 @@ static void reload_table(FoundTable *table, int index) {
     memcpy(old_wrote, table->wrote, sizeof(old_wrote));
     snapshot_table(table);
     for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
-        if (old_wrote[kb] && snap_equal(&table->original[kb], &old_written[kb])) {
+        if (old_wrote[kb] && key_snap_equal(&table->original[kb], &old_written[kb])) {
             table->original[kb] = old_original[kb];
         }
     }

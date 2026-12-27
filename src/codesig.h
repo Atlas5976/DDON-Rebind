@@ -199,6 +199,7 @@ extern "C" {
 
 /* The job getter opens with mov ecx,[esp+4]; test ecx,ecx; jz; add ecx,imm32,
  * the job byte's offset in the player data. */
+#define JOB_GET_OPENING "8B 4C 24 04 85 C9 74 ?? 81 C1"
 #define JOB_GET_OFFSET 10
 
 /* A High Scepter action checking whether its owner (at +0x24) runs action
