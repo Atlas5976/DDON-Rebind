@@ -190,6 +190,14 @@ extern "C" {
 #define SIG_PLAYER_JOB_INPUT 31
 #define PLAYER_READY_FLAGS 0x10u
 
+/* A High Scepter action checking whether its owner (at +0x24) runs action
+ * 0x2021, Ruin Blade's aim, through the human's current-action getter
+ * (thiscall, returns the action id or -1). */
+#define SIG_PLAYER_ACTION "8B 4E 24 E8 ?? ?? ?? ?? 3D 21 20 00 00 75"
+#define SIG_PLAYER_ACTION_CALL 4
+#define ACTION_RUIN_BLADE_AIM 0x2021
+#define JOB_HIGH_SCEPTER 11
+
 /* sInputManager keeps four key sets of 28 bytes from +0x68; gameplay reads
  * the key object pointers of set [+0x64] (or set 3) at +0x80 + 28 * set. */
 #define INPUT_KEY_SETS 4

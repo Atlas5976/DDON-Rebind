@@ -27,6 +27,7 @@ static int g_pending_touch;
 static int g_pending_type;
 static int g_pending_mode;
 static int g_pending_pad;
+static int (*g_ruin_blade_aiming)(void);
 
 #ifndef PADBIND_LITE
 typedef uint8_t(__cdecl *DirectChatFn)(void);
@@ -478,117 +479,35 @@ static void log_menu_shortcut(int kb, int type, uint32_t result) {
     }
 }
 
-/* Each place the client reads Ruin Blade is logged once with its binding, and
- * every press it reads is logged with that place, so a log shows whether the
- * firing press reached the client. */
-static void log_ruin_blade(uintptr_t caller, uint32_t result, const char *held_back) {
-    static uintptr_t sites[4];
-    static int site_count;
-    char line[160];
-    int i;
-    for (i = 0; i < site_count && sites[i] != caller; i++) {
-    }
-    if (i == site_count && site_count < (int)(sizeof(sites) / sizeof(sites[0]))) {
-        ChordTable chords;
-        char bound[48] = "no controller button";
-        sites[site_count++] = caller;
-        if (gamehook_copy_chords(&chords) && chords.ready && chords.chord[KEY_RUIN_BLADE][0]) {
-            PadChord chord;
-            chord.buttons = chords.chord[KEY_RUIN_BLADE][0];
-            pad_chord_format(chord, bound, sizeof(bound));
-        }
-        snprintf(line, sizeof(line), "Ruin Blade: the game reads it at %08lX (bound to %s)", (unsigned long)caller,
-                 bound);
-        pad_runtime_log(line);
-    }
-    if (!result) {
-        return;
-    }
-    if (held_back) {
-        snprintf(line, sizeof(line), "Ruin Blade press at %08lX held back: %s", (unsigned long)caller, held_back);
-    } else {
-        snprintf(line, sizeof(line), "Ruin Blade pressed, read at %08lX", (unsigned long)caller);
-    }
-    pad_runtime_log(line);
+void inputhook_set_ruin_blade_check(int (*aiming)(void)) {
+    g_ruin_blade_aiming = aiming;
 }
 
-#define READ_SEEN_SLOTS 4096
-#define READ_WATCH_MS 10000u
-#define READ_WATCH_LINES 64
-#define KEY_JOB_ACTION_5 0x05
-#define JOB_HIGH_SCEPTER 11
-
-/* Every distinct key read is remembered quietly. Once Job action 5 fires on
- * High Scepter, reads the game had not made before are logged for a while,
- * which shows what the client asks for while Ruin Blade aims. */
-static uint32_t g_read_seen[READ_SEEN_SLOTS];
-static DWORD g_read_watch_tick;
-static int g_read_watch_lines;
-
-static int read_seen_before(uintptr_t caller, int kb, int type, int mode) {
-    uint32_t key = ((uint32_t)caller << 8) ^ ((uint32_t)kb & 0xFFu) ^ ((uint32_t)type << 28) ^ ((uint32_t)mode << 30);
-    uint32_t slot;
-    int probe;
-    if (!key) {
-        key = 1;
+/* While Ruin Blade aims, the client fires it from the second touch read, the
+ * lift bit its shipped chord shares through the touch button. Job action 5,
+ * which starts the aim, fires it as well wherever it is bound. */
+static uint32_t ruin_blade_fire(void *self, int type, int mode, int pad_id) {
+    static int logged;
+    uint32_t fire;
+    if (!g_ruin_blade_aiming || !g_ruin_blade_aiming()) {
+        return 0;
     }
-    slot = (key * 2654435761u) % READ_SEEN_SLOTS;
-    for (probe = 0; probe < READ_SEEN_SLOTS; probe++) {
-        uint32_t *entry = &g_read_seen[(slot + (uint32_t)probe) % READ_SEEN_SLOTS];
-        if (*entry == key) {
-            return 1;
-        }
-        if (!*entry) {
-            *entry = key;
-            return 0;
-        }
+    fire = g_original(self, KEY_JOB_ACTION_5, type, mode, pad_id) & 1u;
+    if (fire && type == PAD_GET_TRG && !logged) {
+        logged = 1;
+        pad_runtime_log("Ruin Blade: fired from job action 5's buttons while aiming");
     }
-    return 1;
-}
-
-static void watch_key_reads(uintptr_t caller, int kb, int type, int mode, uint32_t result) {
-    static int logged_first;
-    static int job5_lines;
-    char line[128];
-    int seen = read_seen_before(caller, kb, type, mode);
-    if (!logged_first) {
-        logged_first = 1;
-        snprintf(line, sizeof(line), "key reads: first read %02X type %d at %08lX", kb, type, (unsigned long)caller);
-        pad_runtime_log(line);
-    }
-    if (!seen && kb == KEY_JOB_ACTION_5 && job5_lines < 8) {
-        job5_lines++;
-        snprintf(line, sizeof(line), "job action 5: the game reads it at %08lX type %d mode %d", (unsigned long)caller,
-                 type, mode);
-        pad_runtime_log(line);
-    }
-    if (kb == KEY_JOB_ACTION_5 && result && pad_runtime_job() == JOB_HIGH_SCEPTER &&
-        (!g_read_watch_tick || GetTickCount() - g_read_watch_tick >= READ_WATCH_MS)) {
-        g_read_watch_tick = GetTickCount();
-        snprintf(line, sizeof(line), "Ruin Blade: job action 5 read %d at %08lX, watching new key reads for 10 seconds",
-                 type, (unsigned long)caller);
-        pad_runtime_log(line);
-        return;
-    }
-    if (seen || !g_read_watch_tick || GetTickCount() - g_read_watch_tick >= READ_WATCH_MS ||
-        g_read_watch_lines >= READ_WATCH_LINES) {
-        return;
-    }
-    g_read_watch_lines++;
-    snprintf(line, sizeof(line), "new key read %02X type %d mode %d at %08lX gave %lu", kb, type, mode,
-             (unsigned long)caller, (unsigned long)result);
-    pad_runtime_log(line);
+    return fire;
 }
 
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
-    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
     uint32_t result;
     int paired = g_pending_touch && g_pending_type == type && g_pending_mode == mode && g_pending_pad == pad_id;
     g_pending_touch = 0;
     if (kb == KEY_TOUCH && paired) {
         int grab = grab_query(type);
         if (grab >= 0) {
-            return (uint32_t)grab;
+            return (uint32_t)grab | ruin_blade_fire(self, type, mode, pad_id);
         }
     }
     result = g_original(self, kb, type, mode, pad_id);
@@ -597,19 +516,6 @@ static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int
         g_pending_type = type;
         g_pending_mode = mode;
         g_pending_pad = pad_id;
-    }
-    watch_key_reads(caller, kb, type, mode, result);
-    if (kb == KEY_RUIN_BLADE && type == PAD_GET_TRG && mode == 0) {
-        const char *held_back = NULL;
-        if (result && chord_shadowed(kb, type)) {
-            held_back = "a longer chord on the same buttons is held";
-        } else if (result && yields_to_touch(kb, type)) {
-            held_back = "Interact's prompt is up on the same buttons";
-        }
-        log_ruin_blade(caller, result, held_back);
-        if (held_back) {
-            return 0;
-        }
     }
     if (result && mode == 0 && (chord_shadowed(kb, type) || yields_to_touch(kb, type))) {
         return 0;

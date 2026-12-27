@@ -4,6 +4,7 @@
 #include "codepatch.h"
 #include "codesig.h"
 #include "gamehook.h"
+#include "inputhook.h"
 #include "runtime.h"
 #include "x86stub.h"
 
@@ -74,6 +75,7 @@ typedef void(THISCALL *PopupOpenFn)(uint32_t popup, uint32_t gui);
 typedef void(THISCALL *GuiLockFn)(uint32_t gui, uint32_t locked);
 typedef uint32_t(THISCALL *PlayerFn)(uint32_t manager);
 typedef uint8_t(__cdecl *PlayerJobFn)(uint32_t player);
+typedef int32_t(THISCALL *PlayerActionFn)(uint32_t player);
 
 typedef struct UndoRecord {
     int valid;
@@ -150,6 +152,7 @@ static uint32_t g_menu_state_popup;
 static uint32_t g_player_root;
 static PlayerFn g_player;
 static PlayerJobFn g_player_job;
+static PlayerActionFn g_player_action;
 static int g_sub_menu_ready;
 static int g_close_ready;
 static int g_y_held;
@@ -881,22 +884,30 @@ static void __cdecl job_changed(uint32_t job) {
 
 /* setJobId only runs on a job change or when System Config applies, so the
  * job the player logs in with is read the way uGUIOption reads it. */
+static uint32_t ready_player(void) {
+    uint32_t manager = code_read_u32(g_player_root);
+    uint32_t player;
+    if (!manager) {
+        return 0;
+    }
+    player = g_player(manager);
+    if (!player || !code_readable(player + PLAYER_READY_FLAGS, 1) ||
+        !(*(volatile uint8_t *)(uintptr_t)(player + PLAYER_READY_FLAGS) & 1u)) {
+        return 0;
+    }
+    return player;
+}
+
 static void poll_job(void) {
     static DWORD last;
     DWORD now = GetTickCount();
-    uint32_t manager;
     uint32_t player;
     if (now - last < JOB_POLL_MS) {
         return;
     }
     last = now;
-    manager = code_read_u32(g_player_root);
-    if (!manager) {
-        return;
-    }
-    player = g_player(manager);
-    if (!player || !code_readable(player + PLAYER_READY_FLAGS, 1) ||
-        !(*(volatile uint8_t *)(uintptr_t)(player + PLAYER_READY_FLAGS) & 1u)) {
+    player = ready_player();
+    if (!player) {
         return;
     }
     job_changed(g_player_job(player));
@@ -1223,6 +1234,26 @@ static void install_sub_menu(void) {
     g_sub_menu_ready = 1;
 }
 
+static int ruin_blade_aiming(void) {
+    uint32_t player;
+    if (pad_runtime_job() != JOB_HIGH_SCEPTER || !g_player_action) {
+        return 0;
+    }
+    player = ready_player();
+    return player && g_player_action(player) == ACTION_RUIN_BLADE_AIM;
+}
+
+static void install_ruin_blade_check(void) {
+    uintptr_t hit = 0;
+    if (!find_one("Ruin Blade aim", SIG_PLAYER_ACTION, &hit)) {
+        log_text("button config: Ruin Blade fires only from the Grab button while aiming");
+        return;
+    }
+    g_player_action = (PlayerActionFn)(uintptr_t)call_target(hit, SIG_PLAYER_ACTION_CALL);
+    inputhook_set_ruin_blade_check(ruin_blade_aiming);
+    log_text("button config: Ruin Blade fires from its own buttons while aiming");
+}
+
 static void install_job_poll(void) {
     uintptr_t hit = 0;
     if (!find_one("player job", SIG_PLAYER_JOB, &hit)) {
@@ -1235,6 +1266,7 @@ static void install_job_poll(void) {
     pad_runtime_set_poll_hook(poll_job);
     gamehook_follow_input_manager(*(const uint32_t *)(hit + SIG_PLAYER_JOB_INPUT));
     log_text("button config: reading the player's vocation and key sets");
+    install_ruin_blade_check();
 }
 
 void buttonconfig_install(void (*log)(const char *line)) {
