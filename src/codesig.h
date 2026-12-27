@@ -32,6 +32,13 @@ extern "C" {
 #define SIG_STANCE_GUIDE_HOOK_LEN 6
 #define HUD_GUIDE_LB 4
 
+/* The field shortcut update's controller path asks cGUIUtility::IsDirectChat
+ * before it checks the menu shortcuts, and returns without checking them when
+ * the Direct Chat option is on. Gives that call and the shortcut check after it. */
+#define SIG_MENU_SHORTCUT_GATE "E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? 8B CE E8 ?? ?? ?? ?? 5F C6 46 04 00"
+#define SIG_MENU_SHORTCUT_GATE_CALL 1
+#define SIG_MENU_SHORTCUT_GATE_LEN 5
+
 /* uGUIActionPalette asking the player whether a custom skill palette is held
  * (thiscall, returns al); while it is, the client blanks every guide but the
  * palettes' own. */

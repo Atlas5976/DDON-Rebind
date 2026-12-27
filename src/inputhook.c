@@ -1,5 +1,7 @@
 #include "inputhook.h"
 
+#include "codepatch.h"
+#include "codesig.h"
 #include "gamehook.h"
 #include "inputsplit.h"
 #include "runtime.h"
@@ -22,6 +24,12 @@ static int g_pending_touch;
 static int g_pending_type;
 static int g_pending_mode;
 static int g_pending_pad;
+
+typedef uint8_t(__cdecl *DirectChatFn)(void);
+
+static DirectChatFn g_direct_chat;
+static int g_gate_tried;
+static DWORD g_menu_chord_tick;
 
 static int insn_len(const unsigned char *code, int avail) {
     int i = 0;
@@ -532,6 +540,77 @@ static int install_hook(uintptr_t target) {
     return 1;
 }
 
+/* True while a controller menu shortcut is held, and briefly after it is
+ * released so the client's own release check still sees the gate open. */
+static int menu_chord_active(void) {
+    ChordTable chords;
+    PadState now;
+    PadState before;
+    uint16_t held_now;
+    uint16_t held_before;
+    int kb;
+    if (!pad_runtime_pad_state(&now, &before) || !gamehook_copy_chords(&chords) || !chords.ready) {
+        return 0;
+    }
+    held_now = pad_state_bits(&now, chords.trigger_threshold);
+    held_before = pad_state_bits(&before, chords.trigger_threshold);
+    for (kb = KEY_MENU_SHORTCUT_FIRST; kb <= KEY_MENU_SHORTCUT_LAST; kb++) {
+        int i;
+        for (i = 0; i < PAD_CHORD_ALT; i++) {
+            uint16_t chord = chords.chord[kb][i];
+            if (chord && ((held_now & chord) == chord || (held_before & chord) == chord)) {
+                g_menu_chord_tick = GetTickCount();
+                return 1;
+            }
+        }
+    }
+    return g_menu_chord_tick && GetTickCount() - g_menu_chord_tick < 300;
+}
+
+/* Direct Chat keeps typed letters from opening menus, so it only stands aside
+ * for a menu shortcut on the controller. */
+static uint8_t __cdecl menu_shortcut_gate(void) {
+    static int logged;
+    uint8_t direct = g_direct_chat();
+    if (!direct || !menu_chord_active()) {
+        return direct;
+    }
+    if (!logged) {
+        logged = 1;
+        pad_runtime_log("menu shortcuts: Direct Chat stands aside for a controller shortcut");
+    }
+    return 0;
+}
+
+static void install_menu_gate(void) {
+    uintptr_t hit = 0;
+    uint8_t *code;
+    X86Stub stub;
+    if (g_gate_tried) {
+        return;
+    }
+    g_gate_tried = 1;
+    if (gamehook_find_code(SIG_MENU_SHORTCUT_GATE, NULL, NULL, &hit) != 1) {
+        pad_runtime_log("menu shortcuts: Direct Chat check not found, controller shortcuts need Direct Chat off");
+        return;
+    }
+    g_direct_chat = (DirectChatFn)(uintptr_t)x86_rel_target((const uint8_t *)(hit + SIG_MENU_SHORTCUT_GATE_CALL),
+                                                             (uint32_t)(hit + SIG_MENU_SHORTCUT_GATE_CALL));
+    code = code_stub_space(16);
+    if (!code || !code_executable((uint32_t)(uintptr_t)g_direct_chat)) {
+        pad_runtime_log("menu shortcuts: Direct Chat check could not be hooked");
+        return;
+    }
+    x86_init(&stub, code, 16, (uint32_t)(uintptr_t)code);
+    x86_call(&stub, (uint32_t)(uintptr_t)menu_shortcut_gate);
+    x86_jmp(&stub, (uint32_t)(hit + SIG_MENU_SHORTCUT_GATE_LEN));
+    if (!code_finish_stub(&stub) || !code_patch_jmp(hit, SIG_MENU_SHORTCUT_GATE_LEN, (uint32_t)(uintptr_t)code)) {
+        pad_runtime_log("menu shortcuts: Direct Chat check could not be hooked");
+        return;
+    }
+    pad_runtime_log("menu shortcuts: controller shortcuts work with Direct Chat on");
+}
+
 void inputhook_poll(void) {
     uintptr_t target;
     char line[96];
@@ -561,6 +640,7 @@ void inputhook_poll(void) {
     }
     snprintf(line, sizeof(line), "grab split hook installed at=%08lX", (unsigned long)target);
     pad_runtime_log(line);
+    install_menu_gate();
 }
 
 int inputhook_ready(void) {
