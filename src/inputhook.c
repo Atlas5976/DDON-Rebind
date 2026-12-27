@@ -9,9 +9,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "codesig.h"
+
 #ifndef PADBIND_LITE
 #include "codepatch.h"
-#include "codesig.h"
 #endif
 
 typedef uint32_t(__attribute__((thiscall)) *GetKeyCommonFn)(void *self, int kb, int type, int mode, int pad_id);
@@ -27,7 +28,7 @@ static int g_pending_touch;
 static int g_pending_type;
 static int g_pending_mode;
 static int g_pending_pad;
-static int (*g_ruin_blade_aiming)(void);
+static int32_t (*g_high_scepter_action)(void);
 
 #ifndef PADBIND_LITE
 typedef uint8_t(__cdecl *DirectChatFn)(void);
@@ -479,8 +480,30 @@ static void log_menu_shortcut(int kb, int type, uint32_t result) {
     }
 }
 
-void inputhook_set_ruin_blade_check(int (*aiming)(void)) {
-    g_ruin_blade_aiming = aiming;
+void inputhook_set_ruin_blade_check(int32_t (*action)(void)) {
+    g_high_scepter_action = action;
+}
+
+/* Logs High Scepter's action as it changes, and the action each job action 5
+ * press lands in, so a log shows which action Ruin Blade aims in. */
+static void log_high_scepter_action(int32_t action, uint32_t pressed) {
+    static int32_t last = -2;
+    static int lines;
+    char line[96];
+    if (lines >= 400) {
+        return;
+    }
+    if (action != last) {
+        last = action;
+        lines++;
+        snprintf(line, sizeof(line), "High Scepter action is now %04lX", (unsigned long)(uint32_t)action);
+        pad_runtime_log(line);
+    }
+    if (pressed) {
+        lines++;
+        snprintf(line, sizeof(line), "job action 5 pressed during action %04lX", (unsigned long)(uint32_t)action);
+        pad_runtime_log(line);
+    }
 }
 
 /* While Ruin Blade aims, the client fires it from the second touch read, the
@@ -488,16 +511,24 @@ void inputhook_set_ruin_blade_check(int (*aiming)(void)) {
  * which starts the aim, fires it as well wherever it is bound. */
 static uint32_t ruin_blade_fire(void *self, int type, int mode, int pad_id) {
     static int logged;
-    uint32_t fire;
-    if (!g_ruin_blade_aiming || !g_ruin_blade_aiming()) {
+    int32_t action;
+    uint32_t pressed;
+    if (!g_high_scepter_action) {
         return 0;
     }
-    fire = g_original(self, KEY_JOB_ACTION_5, type, mode, pad_id) & 1u;
-    if (fire && type == PAD_GET_TRG && !logged) {
+    action = g_high_scepter_action();
+    pressed = g_original(self, KEY_JOB_ACTION_5, type, mode, pad_id) & 1u;
+    if (type == PAD_GET_TRG && pad_runtime_job() == JOB_HIGH_SCEPTER) {
+        log_high_scepter_action(action, pressed);
+    }
+    if (action != ACTION_RUIN_BLADE_AIM) {
+        return 0;
+    }
+    if (pressed && type == PAD_GET_TRG && !logged) {
         logged = 1;
         pad_runtime_log("Ruin Blade: fired from job action 5's buttons while aiming");
     }
-    return fire;
+    return pressed;
 }
 
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {

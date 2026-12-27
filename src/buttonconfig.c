@@ -1234,13 +1234,14 @@ static void install_sub_menu(void) {
     g_sub_menu_ready = 1;
 }
 
-static int ruin_blade_aiming(void) {
+/* The player's current action while High Scepter, or -1. */
+static int32_t high_scepter_action(void) {
     uint32_t player;
     if (pad_runtime_job() != JOB_HIGH_SCEPTER || !g_player_action) {
-        return 0;
+        return -1;
     }
     player = ready_player();
-    return player && g_player_action(player) == ACTION_RUIN_BLADE_AIM;
+    return player ? g_player_action(player) : -1;
 }
 
 static void install_ruin_blade_check(void) {
@@ -1250,7 +1251,7 @@ static void install_ruin_blade_check(void) {
         return;
     }
     g_player_action = (PlayerActionFn)(uintptr_t)call_target(hit, SIG_PLAYER_ACTION_CALL);
-    inputhook_set_ruin_blade_check(ruin_blade_aiming);
+    inputhook_set_ruin_blade_check(high_scepter_action);
     log_text("button config: Ruin Blade fires from its own buttons while aiming");
 }
 
