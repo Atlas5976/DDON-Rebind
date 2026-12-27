@@ -1292,7 +1292,7 @@ void gamehook_start(const char *log_path) {
             fclose(fresh);
         }
     }
-    log_line("addon loaded");
+    log_line("addon loaded, built " __DATE__ " " __TIME__ " UTC");
     if (!g_thread) {
         g_stop = 0;
         g_thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
