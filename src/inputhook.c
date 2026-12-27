@@ -512,6 +512,74 @@ static void log_ruin_blade(uintptr_t caller, uint32_t result, const char *held_b
     pad_runtime_log(line);
 }
 
+#define READ_SEEN_SLOTS 4096
+#define READ_WATCH_MS 10000u
+#define READ_WATCH_LINES 64
+#define KEY_JOB_ACTION_5 0x05
+#define JOB_HIGH_SCEPTER 11
+
+/* Every distinct key read is remembered quietly. Once Job action 5 fires on
+ * High Scepter, reads the game had not made before are logged for a while,
+ * which shows what the client asks for while Ruin Blade aims. */
+static uint32_t g_read_seen[READ_SEEN_SLOTS];
+static DWORD g_read_watch_tick;
+static int g_read_watch_lines;
+
+static int read_seen_before(uintptr_t caller, int kb, int type, int mode) {
+    uint32_t key = ((uint32_t)caller << 8) ^ ((uint32_t)kb & 0xFFu) ^ ((uint32_t)type << 28) ^ ((uint32_t)mode << 30);
+    uint32_t slot;
+    int probe;
+    if (!key) {
+        key = 1;
+    }
+    slot = (key * 2654435761u) % READ_SEEN_SLOTS;
+    for (probe = 0; probe < READ_SEEN_SLOTS; probe++) {
+        uint32_t *entry = &g_read_seen[(slot + (uint32_t)probe) % READ_SEEN_SLOTS];
+        if (*entry == key) {
+            return 1;
+        }
+        if (!*entry) {
+            *entry = key;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void watch_key_reads(uintptr_t caller, int kb, int type, int mode, uint32_t result) {
+    static int logged_first;
+    static int job5_lines;
+    char line[128];
+    int seen = read_seen_before(caller, kb, type, mode);
+    if (!logged_first) {
+        logged_first = 1;
+        snprintf(line, sizeof(line), "key reads: first read %02X type %d at %08lX", kb, type, (unsigned long)caller);
+        pad_runtime_log(line);
+    }
+    if (!seen && kb == KEY_JOB_ACTION_5 && job5_lines < 8) {
+        job5_lines++;
+        snprintf(line, sizeof(line), "job action 5: the game reads it at %08lX type %d mode %d", (unsigned long)caller,
+                 type, mode);
+        pad_runtime_log(line);
+    }
+    if (kb == KEY_JOB_ACTION_5 && result && pad_runtime_job() == JOB_HIGH_SCEPTER &&
+        (!g_read_watch_tick || GetTickCount() - g_read_watch_tick >= READ_WATCH_MS)) {
+        g_read_watch_tick = GetTickCount();
+        snprintf(line, sizeof(line), "Ruin Blade: job action 5 read %d at %08lX, watching new key reads for 10 seconds",
+                 type, (unsigned long)caller);
+        pad_runtime_log(line);
+        return;
+    }
+    if (seen || !g_read_watch_tick || GetTickCount() - g_read_watch_tick >= READ_WATCH_MS ||
+        g_read_watch_lines >= READ_WATCH_LINES) {
+        return;
+    }
+    g_read_watch_lines++;
+    snprintf(line, sizeof(line), "new key read %02X type %d mode %d at %08lX gave %lu", kb, type, mode,
+             (unsigned long)caller, (unsigned long)result);
+    pad_runtime_log(line);
+}
+
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
     uintptr_t caller = (uintptr_t)__builtin_return_address(0);
     uint32_t result;
@@ -530,6 +598,7 @@ static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int
         g_pending_mode = mode;
         g_pending_pad = pad_id;
     }
+    watch_key_reads(caller, kb, type, mode, result);
     if (kb == KEY_RUIN_BLADE && type == PAD_GET_TRG && mode == 0) {
         const char *held_back = NULL;
         if (result && chord_shadowed(kb, type)) {
