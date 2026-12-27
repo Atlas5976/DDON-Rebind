@@ -53,8 +53,10 @@ typedef struct OptionInfo {
 
 static const OptionInfo k_options[PAD_OPT_COUNT] = {
     {"PaletteChords", "Palette chords for custom skills",
-     "Custom skills 1 and 2 use the Left Palette button as part of their chord, and custom skills 3 and 4 use the "
-     "Right Palette button, matching the base game.",
+     "For advanced users: bindings may break when this is off. On, custom skills 1 and 2 use the Left Palette button "
+     "as part of their chord and custom skills 3 and 4 use the Right Palette button, matching the base game. Off, "
+     "custom skills take any chord, and nothing checks those chords against your other bindings, so actions such as "
+     "Linking Throw or Throw Rope may need rebinding.",
      1}
 };
 

@@ -298,6 +298,11 @@ static const char *row_label(int cat, int row) {
     const char *label;
     int action;
     if (cat == CAT_OPTIONS) {
+        if (row == OPT_PALETTE_CHORDS) {
+            snprintf(text, sizeof(text), "%s " SMALL_TEXT "(advanced: bindings may break when off)" SMALL_TEXT_END,
+                     pad_option_label(row));
+            return text;
+        }
         return pad_option_label(row);
     }
     action = row_action(cat, row);
