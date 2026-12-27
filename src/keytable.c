@@ -87,7 +87,7 @@ int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout,
 int key_table_index_matches(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout) {
     int index;
     int exact = 0;
-    for (index = 0; index < KEY_TABLE_LEN; index++) {
+    for (index = 0; index < KEY_TABLE_BASE_LEN; index++) {
         uint32_t object = 0;
         uint8_t kbc = 0;
         if (!read_u32(mem, pointers + (uintptr_t)index * 4u, &object) || object == 0) {
@@ -115,7 +115,7 @@ int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
     if (exact < 100) {
         return 0;
     }
-    for (index = 0; index < KEY_TABLE_LEN; index++) {
+    for (index = 0; index < KEY_TABLE_BASE_LEN; index++) {
         uint32_t object = 0;
         KeyEntrySnap snap;
         if (!read_u32(mem, pointers + (uintptr_t)index * 4u, &object) || object == 0) {
@@ -132,6 +132,37 @@ int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
         }
     }
     return nonzero >= 8;
+}
+
+int key_table_entry(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, int kb, uint32_t *object) {
+    uint8_t kbc = 0;
+    KeyEntrySnap snap;
+    *object = 0;
+    if (kb < 0 || kb >= KEY_TABLE_LEN || !read_u32(mem, pointers + (uintptr_t)kb * 4u, object) || *object == 0) {
+        *object = 0;
+        return 0;
+    }
+    if (kb < KEY_TABLE_BASE_LEN) {
+        return 1;
+    }
+    if ((*object & 3u) ||
+        !read_u8(mem, (uintptr_t)*object + (uintptr_t)layout->kbc_off, &kbc) ||
+        (kbc != (uint8_t)kb && kbc != 0) || !key_read_entry(mem, *object, layout, &snap) ||
+        !mask_plausible(snap.pad) || !mask_plausible(snap.pad2)) {
+        *object = 0;
+        return 0;
+    }
+    return 1;
+}
+
+int key_entry_mirrors_primary(int action, int which, const KeyEntrySnap *original) {
+    int kb = pad_action_kb_at(action, which);
+    int primary = pad_action_kb_at(action, 0);
+    if (!original || which <= 0 || kb < KEY_TABLE_BASE_LEN || kb >= KEY_TABLE_LEN || primary < 0 ||
+        primary >= KEY_TABLE_LEN) {
+        return 0;
+    }
+    return original[kb].pad == 0 && original[kb].pad2 == 0 && (original[primary].pad != 0 || original[primary].pad2 != 0);
 }
 
 static void assign_mask(KeyMasks *masks, int button, uint32_t mask) {
@@ -331,13 +362,28 @@ int key_apply_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
                 continue;
             }
-            if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
+            if (!key_table_entry(mem, pointers, layout, kb, &object)) {
+                if (kb >= KEY_TABLE_BASE_LEN) {
+                    continue;
+                }
                 return 0;
             }
             if (!key_read_entry(mem, object, layout, &snap)) {
                 return 0;
             }
             if (!key_effective_bind(cfg, action, masks, original ? &original[kb] : NULL, &effective)) {
+                if (key_entry_mirrors_primary(action, which, original)) {
+                    const KeyEntrySnap *primary = &original[pad_action_kb_at(action, 0)];
+                    next = snap;
+                    next.pad = primary->pad;
+                    next.pad2 = primary->pad2;
+                    next.flag = (uint16_t)((snap.flag & (uint16_t)~0x7F7Fu) | (primary->flag & 0x7F7Fu));
+                    if ((next.flag != snap.flag || next.pad != snap.pad || next.pad2 != snap.pad2) &&
+                        !write_entry(mem, object, layout, &next)) {
+                        return 0;
+                    }
+                    continue;
+                }
                 if (original && (snap.flag != original[kb].flag || snap.pad != original[kb].pad ||
                                  snap.pad2 != original[kb].pad2)) {
                     if (!write_entry(mem, object, layout, &original[kb])) {
@@ -375,7 +421,10 @@ int key_restore_table(const KeyMem *mem, uintptr_t pointers, const KeyLayout *la
     }
     for (kb = 0; kb < KEY_TABLE_LEN; kb++) {
         uint32_t object = 0;
-        if (!read_u32(mem, pointers + (uintptr_t)kb * 4u, &object) || object == 0) {
+        if (!key_table_entry(mem, pointers, layout, kb, &object)) {
+            if (kb >= KEY_TABLE_BASE_LEN) {
+                continue;
+            }
             return 0;
         }
         if (!write_entry(mem, object, layout, &original[kb])) {

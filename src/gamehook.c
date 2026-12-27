@@ -366,10 +366,10 @@ static int table_objects_are_private(uintptr_t pointers, const KeyLayout *layout
     int index;
     int other;
     uint32_t objects[KEY_TABLE_LEN];
-    if (!region_private_writable(pointers, (size_t)KEY_TABLE_LEN * 4u)) {
+    if (!region_private_writable(pointers, (size_t)KEY_TABLE_BASE_LEN * 4u)) {
         return 0;
     }
-    for (index = 0; index < KEY_TABLE_LEN; index++) {
+    for (index = 0; index < KEY_TABLE_BASE_LEN; index++) {
         if (!safe_copy(pointers + (uintptr_t)index * 4u, &objects[index], sizeof(objects[index])) ||
             objects[index] == 0) {
             return 0;
@@ -390,6 +390,14 @@ static int table_objects_unchanged(const FoundTable *table) {
     int index;
     for (index = 0; index < KEY_TABLE_LEN; index++) {
         uint32_t object = 0;
+        if (index >= KEY_TABLE_BASE_LEN) {
+            if (table->objects[index] &&
+                (!key_table_entry(&g_mem, table->pointers, &table->layout, index, &object) ||
+                 object != table->objects[index])) {
+                return 0;
+            }
+            continue;
+        }
         if (!safe_copy(table->pointers + (uintptr_t)index * 4u, &object, sizeof(object)) ||
             object != table->objects[index]) {
             return 0;
@@ -406,7 +414,7 @@ static void snapshot_table(FoundTable *table) {
         uint32_t object = 0;
         table->objects[kb] = 0;
         memset(&table->original[kb], 0, sizeof(table->original[kb]));
-        if (mem_read(NULL, table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) && object) {
+        if (key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object)) {
             table->objects[kb] = object;
             key_read_entry(&g_mem, object, &table->layout, &table->original[kb]);
         }
@@ -489,8 +497,14 @@ static void consider_pointers(uintptr_t pointers) {
         snapshot_table(&g_tables[g_table_count]);
         {
             char line[160];
-            snprintf(line, sizeof(line), "action table %d at=%08lX first=%08lX layout=%d", g_table_count,
-                     (unsigned long)pointers, (unsigned long)g_tables[g_table_count].objects[0], i);
+            int kb;
+            int extra = 0;
+            for (kb = KEY_TABLE_BASE_LEN; kb < KEY_TABLE_LEN; kb++) {
+                extra += g_tables[g_table_count].objects[kb] != 0;
+            }
+            snprintf(line, sizeof(line), "action table %d at=%08lX first=%08lX layout=%d slots=%d", g_table_count,
+                     (unsigned long)pointers, (unsigned long)g_tables[g_table_count].objects[0], i,
+                     KEY_TABLE_BASE_LEN + extra);
             log_line(line);
         }
         g_table_count++;
@@ -916,10 +930,11 @@ static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
                 continue;
             }
-            if (key_effective_bind(cfg, action, &g_masks, &table->original[kb], NULL)) {
+            if (key_effective_bind(cfg, action, &g_masks, &table->original[kb], NULL) ||
+                key_entry_mirrors_primary(action, which, table->original)) {
                 continue;
             }
-            if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
+            if (!key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object)) {
                 continue;
             }
             if (!key_read_entry(&g_mem, object, &table->layout, &live)) {
@@ -949,11 +964,12 @@ static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
             if (kb < 0 || kb >= KEY_TABLE_LEN) {
                 continue;
             }
-            if (!key_effective_bind(cfg, action, &g_masks, &table->original[kb], NULL)) {
+            if (!key_effective_bind(cfg, action, &g_masks, &table->original[kb], NULL) &&
+                !key_entry_mirrors_primary(action, which, table->original)) {
                 table->wrote[kb] = 0;
                 continue;
             }
-            if (!safe_copy(table->pointers + (uintptr_t)kb * 4u, &object, sizeof(object)) || object == 0) {
+            if (!key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object)) {
                 continue;
             }
             if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {

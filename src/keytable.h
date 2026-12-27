@@ -10,7 +10,11 @@
 extern "C" {
 #endif
 
-#define KEY_TABLE_LEN 130
+/* Tables are validated on their first 130 slots. The client defines 133, and
+ * the last three (chat memo, Ruin Blade, Will Marker) are used only when
+ * they hold key entries of their own. */
+#define KEY_TABLE_BASE_LEN 130
+#define KEY_TABLE_LEN 133
 #define KEY_OBJECT_SIZE 44
 #define PAD_SETTING_COUNT 57
 
@@ -44,6 +48,9 @@ const KeyLayout *key_layout_candidates(int *count);
 int key_table_index_matches(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout);
 int key_table_valid(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout);
 int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout, KeyEntrySnap *snap);
+int key_table_entry(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, int kb, uint32_t *object);
+/* An extra slot the game ships unbound follows its action's first slot while that action keeps its default. */
+int key_entry_mirrors_primary(int action, int which, const KeyEntrySnap *original);
 int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks);
 int key_effective_bind(const PadConfig *cfg, int action, const KeyMasks *masks, const KeyEntrySnap *original_entry,
                        PadBind *out);

@@ -535,7 +535,7 @@ static void test_vocations(void) {
     pad_voc_combined_label(ACT_LINKING_THROW, 0, text, (int)sizeof(text));
     expect(strcmp(text, "(Fi/Se/Wa) Linking Throw") == 0, "shared names are grouped like the client does");
     pad_voc_combined_label(ACT_JOB2, 1, text, (int)sizeof(text));
-    expect(strcmp(text, "<COL DAEEF3>(Pr)</COL> Field Shift <COL DAEEF3>(Sh)</COL> Force Burst") == 0,
+    expect(strcmp(text, "<COL DAEEF3>(Pr)</COL> Field Shift <COL DAEEF3>(Sh)</COL> Force Burst <COL DAEEF3>(Hi)</COL> Ruin Blade") == 0,
            "tagged labels use the client's colour tags");
 
     pad_config_defaults(&cfg);
@@ -984,7 +984,7 @@ int main(void) {
         fake.bytes[OBJS + 0x13 * KEY_OBJECT_SIZE + 5] = 0;
         fake.bytes[OBJS + 0x15 * KEY_OBJECT_SIZE + 5] = 0;
         expect(key_table_valid(&mem, PTRS, &layout), "unused slots may keep the fallback action index");
-        expect(key_table_index_matches(&mem, PTRS, &layout) == KEY_TABLE_LEN - 2,
+        expect(key_table_index_matches(&mem, PTRS, &layout) == KEY_TABLE_BASE_LEN - 2,
                "fallback unused slots are not counted as index matches");
         fake.bytes[OBJS + 0x13 * KEY_OBJECT_SIZE + 5] = 0x13;
         fake.bytes[OBJS + 0x15 * KEY_OBJECT_SIZE + 5] = 0x15;
@@ -1034,6 +1034,54 @@ int main(void) {
                "turning palette chords off restores default custom skill 3");
         expect((get_u16(fake.bytes, OBJS + 0x10 * KEY_OBJECT_SIZE + 12) & 0x0008) == 0,
                "turning palette chords off drops the palette from custom skill 1");
+        pad_config_defaults(&cfg);
+        cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X));
+        expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "palette binds return to default");
+        {
+            uint32_t object = 0;
+            size_t shoot = OBJS + 0x14 * KEY_OBJECT_SIZE;
+            size_t marker = OBJS + 0x84 * KEY_OBJECT_SIZE;
+            size_t ruin = OBJS + 0x83 * KEY_OBJECT_SIZE;
+            expect(pad_action_kb_at(ACT_SHOOT, 1) == 0x84 && pad_action_kb_at(ACT_JOB2, 1) == 0x83,
+                   "Will Marker and Ruin Blade share the rows High Scepter uses them for");
+            expect(strcmp(pad_voc_action_label(11, ACT_SHOOT), "Will Marker") == 0 &&
+                       strcmp(pad_voc_action_label(11, ACT_JOB2), "Ruin Blade") == 0,
+                   "High Scepter names its Will Marker and Ruin Blade rows");
+            put_u32(fake.bytes, shoot + 16, 0x0800);
+            fake.bytes[marker + 5] = 0;
+            original[0x14].pad = 0x0800;
+            original[0x84].pad = 0;
+            pad_config_defaults(&cfg);
+            expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original) &&
+                       get_u32(fake.bytes, marker + 16) == 0x0800 && get_u32(fake.bytes, shoot + 16) == 0x0800,
+                   "an unbound Will Marker follows Shoot's game binding");
+            pad_bind_parse("X", &cfg.bind[ACT_SHOOT]);
+            pad_bind_parse("Y", &cfg.bind[ACT_JOB2]);
+            expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original) &&
+                       get_u32(fake.bytes, marker + 16) == 0x4000 && get_u32(fake.bytes, shoot + 16) == 0x4000 &&
+                       get_u32(fake.bytes, ruin + 16) == 0x8000,
+                   "binding Job action 12 and 5 also binds Will Marker and Ruin Blade");
+            fake.bytes[ruin + 5] = 0x07;
+            put_u32(fake.bytes, ruin + 16, 0);
+            expect(!key_table_entry(&mem, PTRS, &layout, 0x83, &object) && object == 0,
+                   "a slot past 130 that is not its own key entry is ignored");
+            expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original) && get_u32(fake.bytes, ruin + 16) == 0,
+                   "bindings skip a missing Ruin Blade entry");
+            put_u32(fake.bytes, PTRS + 0x83 * 4, 0);
+            expect(key_table_valid(&mem, PTRS, &layout) && !key_table_entry(&mem, PTRS, &layout, 0x83, &object),
+                   "a table without the High Scepter slots still validates");
+            put_u32(fake.bytes, PTRS + 0x83 * 4, (uint32_t)ruin);
+            fake.bytes[ruin + 5] = 0x83;
+            expect(key_table_entry(&mem, PTRS, &layout, 0x84, &object) && object == marker,
+                   "Will Marker's key entry is found past the first 130 slots");
+            put_u32(fake.bytes, shoot + 16, 0);
+            for (index = 0; index < KEY_TABLE_LEN; index++) {
+                put_u32(fake.bytes, OBJS + (size_t)index * KEY_OBJECT_SIZE + 16, original[index].pad);
+                put_u16(fake.bytes, OBJS + (size_t)index * KEY_OBJECT_SIZE + 12, original[index].flag);
+            }
+            put_u32(fake.bytes, shoot + 16, 0);
+            original[0x14].pad = 0;
+        }
         pad_config_defaults(&cfg);
         cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X));
         expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original), "palette binds return to default");

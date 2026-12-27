@@ -103,6 +103,9 @@ void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *
                 continue;
             }
             snap = original ? &original[kb] : NULL;
+            if (key_entry_mirrors_primary(action, which, original)) {
+                snap = &original[pad_action_kb_at(action, 0)];
+            }
             if (!key_effective_bind(cfg, action, masks, snap, &bind)) {
                 if (!snap) {
                     continue;
