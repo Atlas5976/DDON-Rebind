@@ -153,6 +153,8 @@ static uint32_t g_player_root;
 static PlayerFn g_player;
 static PlayerJobFn g_player_job;
 static PlayerActionFn g_player_action;
+static uint32_t g_human_job;
+static uint32_t g_data_job;
 static int g_sub_menu_ready;
 static int g_close_ready;
 static int g_y_held;
@@ -1234,23 +1236,46 @@ static void install_sub_menu(void) {
     g_sub_menu_ready = 1;
 }
 
-/* The player's current action while High Scepter, or -1. */
-static int32_t high_scepter_action(void) {
-    uint32_t player;
-    if (pad_runtime_job() != JOB_HIGH_SCEPTER || !g_player_action) {
+/* The player's current action while High Scepter, or -1. The human comes from
+ * the pad state the pad update is reading keys for, and counts only when it
+ * points back at the ready player's job byte. */
+static int32_t high_scepter_action(uint32_t pad_state) {
+    uint32_t data;
+    uint32_t human;
+    if (pad_runtime_job() != JOB_HIGH_SCEPTER || !g_player_action || !g_human_job || !g_data_job) {
         return -1;
     }
-    player = ready_player();
-    return player ? g_player_action(player) : -1;
+    data = ready_player();
+    if (!data || !code_readable(pad_state + PAD_STATE_HUMAN, 4)) {
+        return -1;
+    }
+    human = *(volatile uint32_t *)(uintptr_t)(pad_state + PAD_STATE_HUMAN);
+    if (!human || !code_readable(human + g_human_job, 4) ||
+        *(volatile uint32_t *)(uintptr_t)(human + g_human_job) != data + g_data_job) {
+        return -1;
+    }
+    return g_player_action(human);
+}
+
+static int job_get_opening(const uint8_t *code) {
+    static const uint8_t load[] = {0x8B, 0x4C, 0x24, 0x04, 0x85, 0xC9, 0x74};
+    static const uint8_t add[] = {0x81, 0xC1};
+    return code_readable((uintptr_t)code, JOB_GET_OFFSET + 4) && memcmp(code, load, sizeof(load)) == 0 &&
+           memcmp(code + sizeof(load) + 1, add, sizeof(add)) == 0;
 }
 
 static void install_ruin_blade_check(void) {
     uintptr_t hit = 0;
-    if (!find_one("Ruin Blade aim", SIG_PLAYER_ACTION, &hit)) {
+    uintptr_t pad = 0;
+    const uint8_t *job_get = (const uint8_t *)(uintptr_t)g_player_job;
+    if (!find_one("Ruin Blade aim", SIG_PLAYER_ACTION, &hit) || !find_one("pad human", SIG_PAD_HUMAN, &pad) ||
+        !job_get_opening(job_get)) {
         log_text("button config: Ruin Blade fires only from the Grab button while aiming");
         return;
     }
     g_player_action = (PlayerActionFn)(uintptr_t)call_target(hit, SIG_PLAYER_ACTION_CALL);
+    g_human_job = *(const uint32_t *)(pad + SIG_PAD_HUMAN_JOB);
+    g_data_job = *(const uint32_t *)(job_get + JOB_GET_OFFSET);
     inputhook_set_ruin_blade_check(high_scepter_action);
     log_text("button config: Ruin Blade fires from its own buttons while aiming");
 }

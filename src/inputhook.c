@@ -28,7 +28,7 @@ static int g_pending_touch;
 static int g_pending_type;
 static int g_pending_mode;
 static int g_pending_pad;
-static int32_t (*g_high_scepter_action)(void);
+static int32_t (*g_high_scepter_action)(uint32_t pad_state);
 
 #ifndef PADBIND_LITE
 typedef uint8_t(__cdecl *DirectChatFn)(void);
@@ -480,7 +480,7 @@ static void log_menu_shortcut(int kb, int type, uint32_t result) {
     }
 }
 
-void inputhook_set_ruin_blade_check(int32_t (*action)(void)) {
+void inputhook_set_ruin_blade_check(int32_t (*action)(uint32_t pad_state)) {
     g_high_scepter_action = action;
 }
 
@@ -509,14 +509,14 @@ static void log_high_scepter_action(int32_t action, uint32_t pressed) {
 /* While Ruin Blade aims, the client fires it from the second touch read, the
  * lift bit its shipped chord shares through the touch button. Job action 5,
  * which starts the aim, fires it as well wherever it is bound. */
-static uint32_t ruin_blade_fire(void *self, int type, int mode, int pad_id) {
+static uint32_t ruin_blade_fire(void *self, int type, int mode, int pad_id, uint32_t pad_state) {
     static int logged;
     int32_t action;
     uint32_t pressed;
     if (!g_high_scepter_action) {
         return 0;
     }
-    action = g_high_scepter_action();
+    action = g_high_scepter_action(pad_state);
     pressed = g_original(self, KEY_JOB_ACTION_5, type, mode, pad_id) & 1u;
     if (type == PAD_GET_TRG && pad_runtime_job() == JOB_HIGH_SCEPTER) {
         log_high_scepter_action(action, pressed);
@@ -531,14 +531,21 @@ static uint32_t ruin_blade_fire(void *self, int type, int mode, int pad_id) {
     return pressed;
 }
 
+/* The patched entry jumps here first so the hook sees the caller's esi. */
+uint32_t g_get_key_esi;
+void *g_get_key_hook;
+extern void get_key_entry(void);
+__asm__(".text\n.globl _get_key_entry\n_get_key_entry:\n\tmovl %esi, _g_get_key_esi\n\tjmp *_g_get_key_hook\n");
+
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
+    uint32_t caller_esi = g_get_key_esi;
     uint32_t result;
     int paired = g_pending_touch && g_pending_type == type && g_pending_mode == mode && g_pending_pad == pad_id;
     g_pending_touch = 0;
     if (kb == KEY_TOUCH && paired) {
         int grab = grab_query(type);
         if (grab >= 0) {
-            return (uint32_t)grab | ruin_blade_fire(self, type, mode, pad_id);
+            return (uint32_t)grab | ruin_blade_fire(self, type, mode, pad_id, caller_esi);
         }
     }
     result = g_original(self, kb, type, mode, pad_id);
@@ -585,7 +592,8 @@ static int install_hook(uintptr_t target) {
         return 0;
     }
     jump[0] = 0xE9;
-    rel = (int32_t)((uintptr_t)hooked_get_key - (target + 5));
+    g_get_key_hook = (void *)hooked_get_key;
+    rel = (int32_t)((uintptr_t)get_key_entry - (target + 5));
     memcpy(jump + 1, &rel, sizeof(rel));
     memcpy((void *)target, jump, sizeof(jump));
     if (stolen > 5) {

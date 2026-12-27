@@ -190,6 +190,17 @@ extern "C" {
 #define SIG_PLAYER_JOB_INPUT 31
 #define PLAYER_READY_FLAGS 0x10u
 
+/* The live pad update keeps its pad state in esi for every key read; the
+ * state holds the player's human at +0x28, and the human points at its job
+ * byte in the player data at the captured offset. */
+#define SIG_PAD_HUMAN "8B 46 28 BF FF 00 00 00 F6 80 ?? ?? ?? ?? 10 74 ?? 8B 88 ?? ?? ?? ?? 85 C9 74 ?? E8"
+#define SIG_PAD_HUMAN_JOB 19
+#define PAD_STATE_HUMAN 0x28u
+
+/* The job getter opens with mov ecx,[esp+4]; test ecx,ecx; jz; add ecx,imm32,
+ * the job byte's offset in the player data. */
+#define JOB_GET_OFFSET 10
+
 /* A High Scepter action checking whether its owner (at +0x24) runs action
  * 0x2021, Ruin Blade's aim, through the human's current-action getter
  * (thiscall, returns the action id or -1). */
