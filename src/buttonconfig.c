@@ -53,6 +53,8 @@
 #define SMALL_TEXT_END "</SIZE>"
 #define OVERRIDE_TEXT "<COL ffdc78>"
 #define OVERRIDE_TEXT_END "</COL>"
+#define WARNING_TEXT "<COL ff5a50>"
+#define WARNING_TEXT_END "</COL>"
 
 typedef struct NativeObject {
     const void *const *vtable;
@@ -299,7 +301,8 @@ static const char *row_label(int cat, int row) {
     int action;
     if (cat == CAT_OPTIONS) {
         if (row == OPT_PALETTE_CHORDS) {
-            snprintf(text, sizeof(text), "%s " SMALL_TEXT "(advanced: bindings may break when off)" SMALL_TEXT_END,
+            snprintf(text, sizeof(text), "%s " SMALL_TEXT WARNING_TEXT "(advanced: bindings may break when off)" WARNING_TEXT_END
+                     SMALL_TEXT_END,
                      pad_option_label(row));
             return text;
         }
