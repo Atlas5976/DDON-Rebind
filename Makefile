@@ -12,10 +12,10 @@ MINGW_LDFLAGS := -static-libgcc -Wl,--kill-at
 LITE_CFLAGS := $(MINGW_CFLAGS) -DPADBIND_LITE
 
 CORE := src/padbind.c src/config.c src/keytable.c src/capture.c src/inputsplit.c src/codesig.c src/menutable.c src/x86stub.c
-HOOK_BASE := src/runtime.c src/gamehook.c src/inputhook.c src/codepatch.c
+HOOK_BASE := src/runtime.c src/gamehook.c src/inputhook.c
 HOOK := $(HOOK_BASE) src/ingamemenu.c
 ASI_HOOK := $(HOOK) src/padimports.c
-FULL_HOOK := $(HOOK_BASE) src/padimports.c src/optionmenu.c src/buttonconfig.c src/actionhud.c
+FULL_HOOK := $(HOOK_BASE) src/padimports.c src/optionmenu.c src/buttonconfig.c src/actionhud.c src/codepatch.c
 HOOK_HEADERS := src/ingamemenu.h src/capture.h src/gamehook.h src/codesig.h src/menutable.h src/x86stub.h src/optionmenu.h src/padimports.h src/buttonconfig.h src/codepatch.h src/runtime.h src/inputsplit.h
 
 .PHONY: all test windows full dev linux lite clean

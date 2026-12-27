@@ -1,7 +1,5 @@
 #include "inputhook.h"
 
-#include "codepatch.h"
-#include "codesig.h"
 #include "gamehook.h"
 #include "inputsplit.h"
 #include "runtime.h"
@@ -10,6 +8,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifndef PADBIND_LITE
+#include "codepatch.h"
+#include "codesig.h"
+#endif
 
 typedef uint32_t(__attribute__((thiscall)) *GetKeyCommonFn)(void *self, int kb, int type, int mode, int pad_id);
 
@@ -25,11 +28,13 @@ static int g_pending_type;
 static int g_pending_mode;
 static int g_pending_pad;
 
+#ifndef PADBIND_LITE
 typedef uint8_t(__cdecl *DirectChatFn)(void);
 
 static DirectChatFn g_direct_chat;
 static int g_gate_tried;
 static DWORD g_menu_chord_tick;
+#endif
 
 static int insn_len(const unsigned char *code, int avail) {
     int i = 0;
@@ -540,6 +545,7 @@ static int install_hook(uintptr_t target) {
     return 1;
 }
 
+#ifndef PADBIND_LITE
 /* True while a controller menu shortcut is held, and briefly after it is
  * released so the client's own release check still sees the gate open. */
 static int menu_chord_active(void) {
@@ -610,6 +616,7 @@ static void install_menu_gate(void) {
     }
     pad_runtime_log("menu shortcuts: controller shortcuts work with Direct Chat on");
 }
+#endif
 
 void inputhook_poll(void) {
     uintptr_t target;
@@ -640,7 +647,9 @@ void inputhook_poll(void) {
     }
     snprintf(line, sizeof(line), "grab split hook installed at=%08lX", (unsigned long)target);
     pad_runtime_log(line);
+#ifndef PADBIND_LITE
     install_menu_gate();
+#endif
 }
 
 int inputhook_ready(void) {
