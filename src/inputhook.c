@@ -484,28 +484,6 @@ void inputhook_set_ruin_blade_check(int32_t (*action)(uint32_t pad_state)) {
     g_high_scepter_action = action;
 }
 
-/* Logs High Scepter's action as it changes, and the action each job action 5
- * press lands in, so a log shows which action Ruin Blade aims in. */
-static void log_high_scepter_action(int32_t action, uint32_t pressed) {
-    static int32_t last = -2;
-    static int lines;
-    char line[96];
-    if (lines >= 400) {
-        return;
-    }
-    if (action != last) {
-        last = action;
-        lines++;
-        snprintf(line, sizeof(line), "High Scepter action is now %04lX", (unsigned long)(uint32_t)action);
-        pad_runtime_log(line);
-    }
-    if (pressed) {
-        lines++;
-        snprintf(line, sizeof(line), "job action 5 pressed during action %04lX", (unsigned long)(uint32_t)action);
-        pad_runtime_log(line);
-    }
-}
-
 /* While Ruin Blade aims, the client fires it from the second touch read, the
  * lift bit its shipped chord shares through the touch button. Job action 5,
  * which starts the aim, fires it as well wherever it is bound. */
@@ -517,13 +495,10 @@ static uint32_t ruin_blade_fire(void *self, int type, int mode, int pad_id, uint
         return 0;
     }
     action = g_high_scepter_action(pad_state);
-    pressed = g_original(self, KEY_JOB_ACTION_5, type, mode, pad_id) & 1u;
-    if (type == PAD_GET_TRG && pad_runtime_job() == JOB_HIGH_SCEPTER) {
-        log_high_scepter_action(action, pressed);
-    }
     if (action != ACTION_RUIN_BLADE_AIM) {
         return 0;
     }
+    pressed = g_original(self, KEY_JOB_ACTION_5, type, mode, pad_id) & 1u;
     if (pressed && type == PAD_GET_TRG && !logged) {
         logged = 1;
         pad_runtime_log("Ruin Blade: fired from job action 5's buttons while aiming");

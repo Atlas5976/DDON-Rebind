@@ -532,6 +532,10 @@ static void test_vocations(void) {
                strcmp(pad_voc_action_label(3, ACT_SHOOT), "Loose") == 0 &&
                strcmp(pad_voc_action_label(10, ACT_JOB3), "Scáth Move") == 0,
            "job rows use the game's skill names on the slot the controller reads");
+    expect(strcmp(pad_voc_action_label(2, ACT_SHOOT), "Throw Rope") == 0 &&
+               pad_voc_action_label(2, ACT_THROW_ROPE) == NULL && pad_voc_action_label(3, ACT_AIM) == NULL &&
+               pad_voc_action_label(8, ACT_STANCE) == NULL,
+           "keyboard-only job rows leave the vocation views, and Seeker throws the rope with Job action 12");
     expect(strcmp(pad_voc_action_label(7, ACT_GUARD), "Left Palette") == 0,
            "every vocation keeps both palettes");
     count = pad_voc_job_actions(1, actions, PAD_ACT_COUNT);
@@ -1113,6 +1117,37 @@ int main(void) {
             }
             put_u32(fake.bytes, shoot + 16, 0);
             original[0x14].pad = 0;
+        }
+        {
+            size_t linking = OBJS + 0x19 * KEY_OBJECT_SIZE;
+            size_t follow = OBJS + 0x1A * KEY_OBJECT_SIZE;
+            ChordTable chords;
+            put_u32(fake.bytes, linking + 16, 0x0200);
+            put_u32(fake.bytes, follow + 16, 0x0200);
+            original[0x19].pad = 0x0200;
+            original[0x1A].pad = 0x0200;
+            pad_config_defaults(&cfg);
+            pad_bind_parse("Y", &cfg.bind[ACT_LINKING_THROW]);
+            expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original) &&
+                       get_u32(fake.bytes, linking + 16) == 0x8000 && get_u32(fake.bytes, follow + 16) == 0x8000,
+                   "Linking Throw's controller follow-up slot follows its binding when both ship on the same buttons");
+            chord_table_build(&chords, &cfg, &masks, original);
+            expect(chords.chord[0x1A][0] == pad_button_bit(BTN_Y) && chords.group[0x1A] == chords.group[0x19],
+                   "the follow-up slot shares Linking Throw's chord");
+            pad_config_defaults(&cfg);
+            expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original) &&
+                       get_u32(fake.bytes, follow + 16) == 0x0200,
+                   "the follow-up slot returns to its shipped buttons with Linking Throw");
+            put_u32(fake.bytes, follow + 16, 0x2000);
+            original[0x1A].pad = 0x2000;
+            pad_bind_parse("Y", &cfg.bind[ACT_LINKING_THROW]);
+            expect(key_apply_table(&mem, PTRS, &layout, &masks, &cfg, original) &&
+                       get_u32(fake.bytes, follow + 16) == 0x2000,
+                   "a follow-up slot shipped on its own buttons keeps them");
+            put_u32(fake.bytes, linking + 16, 0);
+            put_u32(fake.bytes, follow + 16, 0);
+            original[0x19].pad = 0;
+            original[0x1A].pad = 0;
         }
         pad_config_defaults(&cfg);
         cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X));

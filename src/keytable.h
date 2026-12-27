@@ -51,6 +51,12 @@ int key_read_entry(const KeyMem *mem, uintptr_t object, const KeyLayout *layout,
 int key_table_entry(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, int kb, uint32_t *object);
 /* An extra slot the game ships unbound follows its action's first slot while that action keeps its default. */
 int key_entry_mirrors_primary(int action, int which, const KeyEntrySnap *original);
+/* Slots the controller input reads beside an action's slot, which no Key Config
+ * row names. One follows its action's slot while the client ships both on the
+ * same buttons; key_follow_up_primary gives that slot, or -1. */
+int key_follow_up_count(void);
+int key_follow_up_at(int i);
+int key_follow_up_primary(int kb, const KeyEntrySnap *original);
 int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layout, KeyMasks *masks);
 int key_effective_bind(const PadConfig *cfg, int action, const KeyMasks *masks, const KeyEntrySnap *original_entry,
                        PadBind *out);

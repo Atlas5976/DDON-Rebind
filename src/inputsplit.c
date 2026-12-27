@@ -125,6 +125,14 @@ void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *
             table->group[kb] = group;
         }
     }
+    for (action = 0; action < key_follow_up_count(); action++) {
+        int kb = key_follow_up_at(action);
+        int primary = key_follow_up_primary(kb, original);
+        if (primary >= 0) {
+            memcpy(table->chord[kb], table->chord[primary], sizeof(table->chord[kb]));
+            table->group[kb] = table->group[primary];
+        }
+    }
     table->ready = 1;
 }
 

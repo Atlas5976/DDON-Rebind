@@ -954,6 +954,42 @@ static void refresh_table_defaults(FoundTable *table, const PadConfig *cfg) {
     }
 }
 
+static void log_follow_ups(void) {
+    char line[160];
+    const KeyEntrySnap *original;
+    if (g_table_count <= 0) {
+        return;
+    }
+    original = g_tables[0].original;
+    if (key_follow_up_primary(0x1A, original) >= 0) {
+        snprintf(line, sizeof(line),
+                 "Linking Throw: its controller follow-up slot ships on the same buttons and follows the binding (%08lX)",
+                 (unsigned long)original[0x1A].pad);
+    } else {
+        snprintf(line, sizeof(line),
+                 "Linking Throw: its controller follow-up slot ships on its own buttons and keeps them (%08lX, Linking "
+                 "Throw %08lX)",
+                 (unsigned long)original[0x1A].pad, (unsigned long)original[0x19].pad);
+    }
+    log_line(line);
+}
+
+static void remember_follow_up_writes(FoundTable *table) {
+    int i;
+    for (i = 0; i < key_follow_up_count(); i++) {
+        int kb = key_follow_up_at(i);
+        int primary = key_follow_up_primary(kb, table->original);
+        uint32_t object = 0;
+        table->wrote[kb] = 0;
+        if (primary < 0 || !table->wrote[primary] || !key_table_entry(&g_mem, table->pointers, &table->layout, kb, &object)) {
+            continue;
+        }
+        if (key_read_entry(&g_mem, object, &table->layout, &table->written[kb])) {
+            table->wrote[kb] = 1;
+        }
+    }
+}
+
 static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
     int action;
     for (action = 0; action < PAD_ACT_COUNT; action++) {
@@ -977,6 +1013,7 @@ static void remember_table_writes(FoundTable *table, const PadConfig *cfg) {
             }
         }
     }
+    remember_follow_up_writes(table);
 }
 
 static void refresh_pad_defaults(FoundPad *pad, const uint32_t *setting, const PadConfig *cfg) {
@@ -1200,6 +1237,7 @@ void gamehook_tick(void) {
         apply_all(&cfg);
         if (!g_logged_ready) {
             log_line("action bindings applied");
+            log_follow_ups();
             g_logged_ready = 1;
         }
         if (!g_pad_done) {
