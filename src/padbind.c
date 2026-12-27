@@ -699,20 +699,6 @@ void pad_guide_singles(const PadConfig *cfg, const PadBind *defaults, const int 
     }
 }
 
-int pad_guide_icon_action(const PadBind *defaults, int button) {
-    static const int icons[] = {ACT_MULTI, ACT_QUICKCHAT};
-    size_t i;
-    if (button != BTN_LT && button != BTN_RT) {
-        return -1;
-    }
-    for (i = 0; defaults && i < sizeof(icons) / sizeof(icons[0]); i++) {
-        if (defaults[icons[i]].chord[0].buttons == pad_button_bit(button)) {
-            return icons[i];
-        }
-    }
-    return button == BTN_LT ? ACT_MULTI : ACT_QUICKCHAT;
-}
-
 int pad_guide_on_button(const PadConfig *cfg, const PadBind *defaults, int action, int button) {
     PadBind bind;
     if (!cfg || action < 0 || action >= PAD_ACT_COUNT || button < 0 || button >= PAD_BTN_COUNT) {

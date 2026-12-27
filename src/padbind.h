@@ -170,9 +170,6 @@ int pad_guide_actions(const PadConfig *cfg, const PadBind *defaults, uint16_t he
  * client's text. A button that also holds an action the client names, other
  * than a palette, Interact, or Grab, keeps its text. */
 void pad_guide_singles(const PadConfig *cfg, const PadBind *defaults, const int *buttons, int count, int *out);
-/* The action whose icon the client draws beside a trigger: the one shipped
- * on that trigger, multi shortcut or simple communication. */
-int pad_guide_icon_action(const PadBind *defaults, int button);
 /* Whether an action, on its shipped bind when left on Default, sits on that
  * button alone. */
 int pad_guide_on_button(const PadConfig *cfg, const PadBind *defaults, int action, int button);

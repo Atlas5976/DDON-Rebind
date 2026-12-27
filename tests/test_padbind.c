@@ -583,6 +583,19 @@ static void test_action_hud(void) {
                    prompt[SIG_TOUCH_PROMPT_HOOK_LEN] == 0x8B,
                "SIG_TOUCH_PROMPT matches the client bytes and hooks whole instructions");
     }
+    {
+        static const uint8_t stance[] = {0x8B, 0x85, 0x7C, 0x26, 0x00, 0x00, 0x85, 0xC0, 0x74, 0x16, 0x80,
+                                         0x78, 0x6F, 0x00, 0x74, 0x10, 0x6A, 0x06, 0x53, 0x8B, 0xCF, 0xE8,
+                                         0xC0, 0xDA, 0xFF, 0xFF, 0x89, 0x87, 0x4C, 0x09, 0x00, 0x00};
+        uint32_t field;
+        size_t hit = 1;
+        memcpy(&field, stance + SIG_STANCE_GUIDE_HOOK + 2, 4);
+        expect(code_find_unique(stance, sizeof(stance), SIG_STANCE_GUIDE, &hit) && hit == 0 &&
+                   stance[SIG_STANCE_GUIDE_HOOK] == 0x89 &&
+                   SIG_STANCE_GUIDE_HOOK + SIG_STANCE_GUIDE_HOOK_LEN == sizeof(stance) &&
+                   field == HUD_GUIDE_TEXT + 4u * HUD_GUIDE_LB,
+               "SIG_STANCE_GUIDE hooks the LB guide write");
+    }
     expect(code_find_unique(code, sizeof(code), SIG_HUD_GUIDES, &at) && at == 0 &&
                x86_rel_target(code + SIG_HUD_GUIDES_CALL, 0x00D317DFu + SIG_HUD_GUIDES_CALL) == 0x0043AB60u &&
                code[SIG_HUD_GUIDES_HOOK_LEN] == 0x68,
@@ -661,16 +674,20 @@ static void test_action_hud(void) {
            "a job action sharing B with Interact and Grab names B when no prompt shows");
     cfg.bind[ACT_JOB3].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_A));
 
-    expect(pad_guide_icon_action(defaults, BTN_LT) == ACT_MULTI && pad_guide_icon_action(defaults, BTN_RT) == ACT_QUICKCHAT &&
-               pad_guide_icon_action(defaults, BTN_X) == -1 && pad_guide_icon_action(NULL, BTN_RT) == ACT_QUICKCHAT,
-           "each trigger icon belongs to its shipped action");
     expect(pad_guide_on_button(&cfg, defaults, ACT_MULTI, BTN_LT) && pad_guide_on_button(&cfg, NULL, ACT_QUICKCHAT, BTN_RT),
-           "shipped trigger actions keep their icons, even before the game's defaults are known");
+           "shipped trigger actions sit on their triggers, even before the game's defaults are known");
+    defaults[ACT_GUARD].chord[0].buttons = pad_button_bit(BTN_LB);
+    expect(pad_guide_on_button(&cfg, defaults, ACT_GUARD, BTN_LB), "the stance guide starts on LB");
+    cfg.bind[ACT_GUARD].chord[0].buttons = pad_button_bit(BTN_RB);
+    expect(pad_guide_on_button(&cfg, defaults, ACT_GUARD, BTN_RB) &&
+               !pad_guide_on_button(&cfg, defaults, ACT_GUARD, BTN_LB),
+           "a stance moved to RB moves its guide to RB");
+    pad_bind_parse("LB", &cfg.bind[ACT_GUARD]);
     cfg.bind[ACT_MULTI].chord[0].buttons = pad_button_bit(BTN_X);
     cfg.bind[ACT_SKILL1].chord[0].buttons = pad_button_bit(BTN_LB);
     pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
     expect(!pad_guide_on_button(&cfg, defaults, ACT_MULTI, BTN_LT) && out[1] == ACT_MULTI && out[4] == -1,
-           "multi shortcut moved to X drops its icon and names X");
+           "multi shortcut moved to X names X");
     pad_guide_actions(&cfg, defaults, 0, buttons, HUD_GUIDE_COUNT, out);
     expect(out[6] == -1, "the emptied trigger names nothing");
     cfg.bind[ACT_SKILL1].chord[0].buttons = pad_button_bit(BTN_X);

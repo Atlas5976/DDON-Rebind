@@ -27,6 +27,7 @@
 #define KC_MESSAGE_TITLE_JP 1u
 #define KC_MESSAGE_DEFAULT_KEYS 3u
 #define KC_MESSAGE_FIXED_KEY 6u
+#define KC_MESSAGE_DESCRIPTION 4u
 #define KC_MESSAGE_MODIFIER_NOTE 11u
 #define KC_MESSAGE_PRESS_KEY 12u
 #define KC_MESSAGE_BLANK_KEYS 14u
@@ -416,15 +417,6 @@ static const void *const k_key_vtable[] = {
     (const void *)key_detail,  (const void *)key_state,      (const void *)key_overlap,
     (const void *)key_option};
 
-static void refresh_rows(uint32_t gui) {
-    reload_view();
-    if (g_refresh_keys) {
-        g_refresh_keys(gui, &g_keys);
-    } else {
-        g_set_keys(gui, &g_keys);
-    }
-}
-
 /* The client refreshes the list's display slots before it lays them out
  * again, so a slot left on a row past the new end would read a freed row. */
 static void rebuild_rows(uint32_t gui) {
@@ -433,6 +425,30 @@ static void rebuild_rows(uint32_t gui) {
         g_release_slots(gui + KC_KEY_SCROLL);
     }
     g_set_keys(gui, &g_keys);
+}
+
+static int same_marks(const PadConfig *a, const PadConfig *b) {
+    int action;
+    for (action = 0; action < PAD_ACT_COUNT; action++) {
+        if (pad_profile_overrides(a, g_voc, action) != pad_profile_overrides(b, g_voc, action)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The client's refresh rereads each row's buttons but not its label, so a
+ * change to which rows are marked as a vocation's own needs a rebuild, which
+ * keeps the selected row. */
+static void refresh_rows(uint32_t gui) {
+    static PadConfig before;
+    before = g_view;
+    reload_view();
+    if (!g_refresh_keys || !same_marks(&before, &g_view)) {
+        rebuild_rows(gui);
+        return;
+    }
+    g_refresh_keys(gui, &g_keys);
 }
 
 static void remember_undo(const PadConfig *cfg, const Edit *edit, UndoRecord *record) {
@@ -943,9 +959,10 @@ const char *buttonconfig_message(uint32_t gmd, uint32_t index) {
         return SMALL_TEXT "Default Buttons" SMALL_TEXT_END;
     case KC_MESSAGE_FIXED_KEY:
         return "This button can't be changed";
+    case KC_MESSAGE_DESCRIPTION:
+        return "Action " SMALL_TEXT OVERRIDE_TEXT "(gold: vocation's own)" OVERRIDE_TEXT_END SMALL_TEXT_END;
     case KC_MESSAGE_MODIFIER_NOTE:
-        return "Hold a shoulder button, trigger or stick button with another button to bind a combination. "
-               "Gold rows are a vocation's own and override the Shared Layout. Y applies and closes.";
+        return "Hold a shoulder button, trigger or stick button with another button to bind a combination.";
     case KC_MESSAGE_PRESS_KEY:
         return "Press the button or combination to set. Esc cancels, Delete clears.";
     case KC_MESSAGE_BLANK_KEYS:

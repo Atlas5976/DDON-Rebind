@@ -146,6 +146,11 @@ static void hide_icon(uint32_t hud, int button) {
     }
 }
 
+static void hide_icons(uint32_t hud) {
+    hide_icon(hud, BTN_LT);
+    hide_icon(hud, BTN_RT);
+}
+
 /* Runs on the game thread each HUD frame, after the client files its guide
  * text and sets the trigger icons, and before it draws them. */
 static void __cdecl guide_frame(uint32_t hud, uint32_t player) {
@@ -163,6 +168,7 @@ static void __cdecl guide_frame(uint32_t hud, uint32_t player) {
     if (!g_ready || !g_cfg.enabled) {
         return;
     }
+    hide_icons(hud);
     if (pad_runtime_pad_state(&now, &before)) {
         held = (uint16_t)(pad_state_bits(&now, g_cfg.trigger_threshold) & pad_modifier_bits());
     }
@@ -170,31 +176,58 @@ static void __cdecl guide_frame(uint32_t hud, uint32_t player) {
         for (i = 0; i < HUD_GUIDE_COUNT; i++) {
             if (g_buttons[i] >= 0) {
                 text[i] = guide_label(actions[i], player);
-                hide_icon(hud, g_buttons[i]);
             }
         }
         return;
     }
-    if (held) {
+    palette = g_palette_mode && player && g_palette_mode(player);
+    if (palette) {
         return;
     }
-    palette = g_palette_mode && player && g_palette_mode(player);
     pad_guide_actions(&g_cfg, g_defaults, 0, g_buttons, HUD_GUIDE_COUNT, actions);
     pad_guide_singles(&g_cfg, g_defaults, g_buttons, HUD_GUIDE_COUNT, singles);
     for (i = 0; i < HUD_GUIDE_COUNT; i++) {
         int button = g_buttons[i];
         if (is_trigger(button)) {
-            if (pad_guide_on_button(&g_cfg, g_defaults, pad_guide_icon_action(g_defaults, button), button)) {
-                continue;
-            }
-            hide_icon(hud, button);
-            if (!palette) {
-                text[i] = guide_label(actions[i], player);
-            }
-        } else if (!palette && singles[i] >= 0 && (!contextual(button) || !text[i] || !text[i][0])) {
+            text[i] = guide_label(actions[i], player);
+        } else if (singles[i] >= 0 && (!contextual(button) || !text[i] || !text[i][0])) {
             text[i] = guide_label(singles[i], player);
         }
     }
+}
+
+/* Runs where the client writes High Scepter's stance text into the LB guide;
+ * the text goes to whichever buttons the stance is bound to alone. */
+static void __cdecl stance_guide(uint32_t hud, const char *stance) {
+    const char **text = (const char **)(uintptr_t)(hud + HUD_GUIDE_TEXT);
+    int i;
+    refresh();
+    if (!g_ready || !g_cfg.enabled) {
+        text[HUD_GUIDE_LB] = stance;
+        return;
+    }
+    for (i = 0; i < HUD_GUIDE_COUNT; i++) {
+        if (g_buttons[i] >= 0 && pad_guide_on_button(&g_cfg, g_defaults, ACT_GUARD, g_buttons[i])) {
+            text[i] = stance;
+        }
+    }
+}
+
+static int hook_stance(uintptr_t hit) {
+    static const uint8_t save[] = {0x60, 0x50, 0x57};
+    static const uint8_t restore[] = {0x83, 0xC4, 0x08, 0x61};
+    uintptr_t site = hit + SIG_STANCE_GUIDE_HOOK;
+    uint8_t *code = code_stub_space(32);
+    X86Stub stub;
+    if (!code) {
+        return 0;
+    }
+    x86_init(&stub, code, 32, (uint32_t)(uintptr_t)code);
+    x86_bytes(&stub, save, sizeof(save));
+    x86_call(&stub, (uint32_t)(uintptr_t)stance_guide);
+    x86_bytes(&stub, restore, sizeof(restore));
+    x86_jmp(&stub, (uint32_t)(site + SIG_STANCE_GUIDE_HOOK_LEN));
+    return code_finish_stub(&stub) && code_patch_jmp(site, SIG_STANCE_GUIDE_HOOK_LEN, (uint32_t)(uintptr_t)code);
 }
 
 static int hook_guides(uintptr_t hit) {
@@ -245,6 +278,9 @@ static uint32_t call_target(uintptr_t at) {
 
 static void find_icons(void) {
     uintptr_t hit = 0;
+    if (gamehook_find_code(SIG_STANCE_GUIDE, NULL, NULL, &hit) != 1 || !hook_stance(hit)) {
+        log_text("controller HUD: stance guide not found, High Scepter's stance stays on LB");
+    }
     if (gamehook_find_code(SIG_TRIGGER_ICONS, NULL, NULL, &hit) != 1) {
         log_text("controller HUD: trigger icons not found, they stay as the game draws them");
         return;

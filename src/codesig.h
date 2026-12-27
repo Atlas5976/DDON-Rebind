@@ -25,6 +25,13 @@ extern "C" {
 #define SIG_TOUCH_PROMPT "6A 01 FF B4 9F 00 20 00 00 8B CF 6A 20 E8"
 #define SIG_TOUCH_PROMPT_HOOK_LEN 9
 
+/* uGUIActionPalette writing High Scepter's stance text straight into the LB
+ * guide (+0x94c) instead of filing it under the stance's pad slot. */
+#define SIG_STANCE_GUIDE "8B 85 7C 26 00 00 85 C0 74 16 80 78 6F 00 74 10 6A 06 53 8B CF E8 ?? ?? ?? ?? 89 87 4C 09 00 00"
+#define SIG_STANCE_GUIDE_HOOK 26
+#define SIG_STANCE_GUIDE_HOOK_LEN 6
+#define HUD_GUIDE_LB 4
+
 /* uGUIActionPalette asking the player whether a custom skill palette is held
  * (thiscall, returns al); while it is, the client blanks every guide but the
  * palettes' own. */
