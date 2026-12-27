@@ -28,13 +28,13 @@ extern "C" {
 /* cPlayer's custom skill for a held palette (0x100c040). The palette object
  * sits at player+[PALETTE], its active palette (0 main, 1 sub) at
  * +[ACTIVE], and each SLOTS field holds a two-entry skill id array indexed
- * by that palette: left palette X and Y, then right palette X and Y. */
+ * by that palette, for custom skills 1 to 4 in order. */
 #define SIG_CUSTOM_SKILL                                                                                           \
     "8B 44 24 04 56 8B F1 83 F8 03 0F 87 ?? ?? ?? ?? FF 24 85 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 40 40 83 E0 04 83 C8 " \
     "00 0F 84 ?? ?? ?? ?? 8B 44 24 0C C7 00 1C 00 00 00 8B 8E"
 #define SIG_CUSTOM_SKILL_PALETTE 0x37
 #define SIG_CUSTOM_SKILL_ACTIVE 0x45
-#define SIG_CUSTOM_SKILL_SLOTS {0x5E, 0xAD, 0xEC, 0x12B}
+#define SIG_CUSTOM_SKILL_SLOTS {0xEC, 0x12B, 0x5E, 0xAD}
 
 /* uGUIActionPalette naming a custom skill: the GUI manager global, then a
  * call to its thiscall getCustomSkillName(job, skill id), which returns the
