@@ -526,6 +526,12 @@ static void test_vocations(void) {
                strcmp(pad_voc_action_label(9, ACT_ELIXIR), "Change Elixir") == 0 &&
                pad_voc_action_label(1, ACT_JOB1) == NULL && pad_voc_action_label(4, ACT_JUMP) == NULL,
            "job rows carry each vocation's own names");
+    expect(strcmp(pad_voc_action_label(10, ACT_JOB2), "Attack Boost") == 0 &&
+               pad_voc_action_label(10, ACT_ELIXIR) == NULL &&
+               strcmp(pad_voc_action_label(8, ACT_SWITCH_ARROWS), "Healing Shroud") == 0 &&
+               strcmp(pad_voc_action_label(3, ACT_SHOOT), "Loose") == 0 &&
+               strcmp(pad_voc_action_label(10, ACT_JOB3), "Scath Move") == 0,
+           "job rows use the game's skill names on the slot the controller reads");
     expect(strcmp(pad_voc_action_label(7, ACT_GUARD), "Left Palette") == 0,
            "every vocation keeps both palettes");
     count = pad_voc_job_actions(1, actions, PAD_ACT_COUNT);
@@ -535,7 +541,7 @@ static void test_vocations(void) {
     pad_voc_combined_label(ACT_LINKING_THROW, 0, text, (int)sizeof(text));
     expect(strcmp(text, "(Fi/Se/Wa) Linking Throw") == 0, "shared names are grouped like the client does");
     pad_voc_combined_label(ACT_JOB2, 1, text, (int)sizeof(text));
-    expect(strcmp(text, "<COL DAEEF3>(Pr)</COL> Field Shift <COL DAEEF3>(Sh)</COL> Force Burst <COL DAEEF3>(Hi)</COL> Ruin Blade") == 0,
+    expect(strcmp(text, "<COL DAEEF3>(Pr)</COL> Field Shift <COL DAEEF3>(Sh)</COL> Force Burst <COL DAEEF3>(Sp)</COL> Attack Boost <COL DAEEF3>(Hi)</COL> Ruin Blade") == 0,
            "tagged labels use the client's colour tags");
 
     pad_config_defaults(&cfg);
