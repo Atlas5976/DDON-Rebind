@@ -714,9 +714,22 @@ int main(void) {
     expect(pad_action_kb(ACT_MINIMAP) == 0x69 && pad_action_kb(ACT_MINIMAP_SCALE) == 0x6A,
            "mini-map actions use the client mini-map slots");
     expect(pad_action_from_key("Grab") == ACT_GRAB, "Grab stays its own action");
-    expect(pad_action_from_key("DirectChat") < 0 && pad_action_from_key("ShortcutMap") < 0 &&
-               pad_action_from_key("MapZoomIn") < 0,
+    expect(pad_action_from_key("DirectChat") < 0 && pad_action_from_key("MapZoomIn") < 0,
            "menu rows the controller cannot use are gone");
+    expect(pad_action_kb(ACT_OPEN_MAP) == 0x36 && pad_action_kb(ACT_OPEN_ITEMS) == 0x30 &&
+               pad_action_kb(ACT_OPEN_STATUS) == 0x2F && pad_action_kb(ACT_OPEN_CONFIG) == 0x31 &&
+               pad_action_from_key("OpenMap") == ACT_OPEN_MAP && pad_action_tab(ACT_OPEN_MAP) == 2,
+           "menu shortcuts use the client's shortcut slots on the Tools tab");
+    {
+        int action;
+        int blank = 1;
+        for (action = ACT_OPEN_ITEMS; action <= ACT_OPEN_CONFIG; action++) {
+            if (cfg.bind[action].chord[0].buttons != 0 || pad_chord_is_keep(cfg.bind[action].chord[0])) {
+                blank = 0;
+            }
+        }
+        expect(blank, "menu shortcuts start unbound");
+    }
     expect(pad_action_from_key("Multi1") < 0 && pad_action_from_key("Multi12") < 0 &&
                pad_action_kb(ACT_MULTI) == 0x37,
            "keyboard shortcut slots are gone and the controller multi shortcut stays");
