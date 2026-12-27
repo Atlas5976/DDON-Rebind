@@ -9,11 +9,23 @@ extern "C" {
 #endif
 
 /* uGUIActionPalette per-frame guide update: the branch that shows the multi
- * shortcut and simple communication icons unless a palette is held. */
+ * shortcut and simple communication icons, blanking the LT and RT guide text,
+ * unless an option byte is set. Falling through hides the icons and keeps the
+ * text; jo after a compare with zero never jumps. */
 #define SIG_TRIGGER_ICONS "A1 ?? ?? ?? ?? 8B 8F 20 0A 00 00 80 B8 ?? ?? 00 00 00 74 1E 85 C9 74 07 6A 00 E8"
 #define SIG_TRIGGER_ICONS_BRANCH 18
 #define TRIGGER_ICONS_SHOW 0x74u
-#define TRIGGER_ICONS_HIDE 0xEBu
+#define TRIGGER_ICONS_HIDE 0x70u
+
+/* uGUIActionPalette right before it draws its button guides: mov ecx, ebp;
+ * call. edi is the HUD; its guide text pointers sit at HUD_GUIDE_TEXT in the
+ * order of HUD_GUIDE_MASKS, the pad masks its guide setter files them by. */
+#define SIG_HUD_GUIDES "8B CD E8 ?? ?? ?? ?? 68 07 10 00 00 8B C8 E8 ?? ?? ?? ?? 8A C8 88 4C 24 12"
+#define SIG_HUD_GUIDES_HOOK_LEN 7
+#define SIG_HUD_GUIDES_CALL 3
+#define HUD_GUIDE_TEXT 0x93Cu
+#define HUD_GUIDE_COUNT 9
+#define HUD_GUIDE_MASKS {0x1000u, 0x4000u, 0x8000u, 0x2000u, 0x0100u, 0x0200u, 0x0400u, 0x0800u, 0x0004u}
 
 /* Loads of the sPadExt singleton followed by its cPadInfo member. */
 #define SIG_PAD_EXT "8B 0D ?? ?? ?? ?? 8D 89 78 10 00 00 E8"

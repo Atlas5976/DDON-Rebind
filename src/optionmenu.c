@@ -1,5 +1,6 @@
 #include "optionmenu.h"
 
+#include "actionhud.h"
 #include "buttonconfig.h"
 #include "codepatch.h"
 #include "codesig.h"
@@ -385,6 +386,7 @@ void optionmenu_install(void (*log)(const char *line)) {
         return;
     }
     g_installed = 1;
+    actionhud_install(log);
     if (!find_load_site(&matches)) {
         snprintf(line, sizeof(line),
                  "button config: option window setup not found (option matches=%d), the Input tab stays as the game "

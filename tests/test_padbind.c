@@ -564,6 +564,66 @@ static void test_vocations(void) {
     remove(path);
 }
 
+static void test_action_hud(void) {
+    static PadConfig cfg;
+    static PadBind defaults[PAD_ACT_COUNT];
+    static const int buttons[HUD_GUIDE_COUNT] = {BTN_A, BTN_X, BTN_Y, BTN_B, BTN_LB, BTN_RB, BTN_LT, BTN_RT, BTN_RS};
+    static const uint8_t code[] = {0x8B, 0xCD, 0xE8, 0x7A, 0x93, 0x70, 0xFF, 0x68, 0x07, 0x10, 0x00, 0x00,
+                                   0x8B, 0xC8, 0xE8, 0x1E, 0xBA, 0xC3, 0xFF, 0x8A, 0xC8, 0x88, 0x4C, 0x24, 0x12};
+    static const uint32_t masks[HUD_GUIDE_COUNT] = HUD_GUIDE_MASKS;
+    int out[HUD_GUIDE_COUNT];
+    size_t at = 1;
+    int i;
+
+    expect(code_find_unique(code, sizeof(code), SIG_HUD_GUIDES, &at) && at == 0 &&
+               x86_rel_target(code + SIG_HUD_GUIDES_CALL, 0x00D317DFu + SIG_HUD_GUIDES_CALL) == 0x0043AB60u &&
+               code[SIG_HUD_GUIDES_HOOK_LEN] == 0x68,
+           "SIG_HUD_GUIDES matches the client bytes");
+    expect(masks[0] == 0x1000u && masks[6] == 0x0400u && masks[7] == 0x0800u, "guide slots follow the setter's masks");
+
+    pad_config_defaults(&cfg);
+    memset(defaults, 0, sizeof(defaults));
+    defaults[ACT_MULTI].chord[0].buttons = pad_button_bit(BTN_LT);
+    defaults[ACT_QUICKCHAT].chord[0].buttons = pad_button_bit(BTN_RT);
+    defaults[ACT_UI_LT].chord[0].buttons = pad_button_bit(BTN_LT);
+    expect(pad_guide_actions(&cfg, defaults, 0, buttons, HUD_GUIDE_COUNT, out) >= 2 && out[6] == ACT_MULTI &&
+               out[7] == ACT_QUICKCHAT,
+           "trigger guides name the shipped trigger actions, not menu rows");
+
+    cfg.bind[ACT_MULTI].chord[0].buttons = 0;
+    cfg.bind[ACT_GUARD].chord[0].buttons = pad_button_bit(BTN_RT);
+    cfg.bind[ACT_QUICKCHAT].chord[0].buttons = 0;
+    pad_guide_actions(&cfg, defaults, 0, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[6] == -1 && out[7] == ACT_GUARD, "an unbound trigger shows nothing and a rebound one its new action");
+
+    cfg.palette_chords = 0;
+    cfg.bind[ACT_CUSTOM1].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RT) | pad_button_bit(BTN_X));
+    cfg.bind[ACT_CUSTOM2].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RT) | pad_button_bit(BTN_Y));
+    cfg.bind[ACT_CUSTOM3].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RT) | pad_button_bit(BTN_A));
+    cfg.bind[ACT_CUSTOM4].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RT) | pad_button_bit(BTN_B));
+    expect(pad_guide_actions(&cfg, defaults, pad_button_bit(BTN_RT), buttons, HUD_GUIDE_COUNT, out) == 4 &&
+               out[0] == ACT_CUSTOM3 && out[1] == ACT_CUSTOM1 && out[2] == ACT_CUSTOM2 && out[3] == ACT_CUSTOM4 &&
+               out[7] == -1,
+           "holding RT lists every custom skill chorded on it");
+
+    for (i = 0; i < 4; i++) {
+        cfg.bind[ACT_SKILL1 + i].chord[0].buttons =
+            (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(i == 0 ? BTN_X : i == 1 ? BTN_Y : i == 2 ? BTN_A : BTN_B));
+    }
+    expect(pad_guide_actions(&cfg, defaults, pad_button_bit(BTN_RB), buttons, HUD_GUIDE_COUNT, out) == 4 &&
+               out[1] == ACT_SKILL1 && out[2] == ACT_SKILL2 && out[0] == ACT_SKILL3 && out[3] == ACT_SKILL4,
+           "holding RB lists every normal skill chorded on it");
+    expect(pad_guide_actions(&cfg, defaults, pad_button_bit(BTN_LB), buttons, HUD_GUIDE_COUNT, out) == 0,
+           "a modifier that leads no chord leaves the HUD alone");
+    defaults[ACT_CUSTOM_EXTRA].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_A));
+    expect(pad_guide_actions(&cfg, defaults, pad_button_bit(BTN_LB), buttons, HUD_GUIDE_COUNT, out) == 0,
+           "shipped chords stay the game's to show");
+    cfg.enabled = 0;
+    expect(pad_guide_actions(&cfg, defaults, pad_button_bit(BTN_RT), buttons, HUD_GUIDE_COUNT, out) == 0 &&
+               out[1] == -1,
+           "a disabled config names nothing");
+}
+
 int main(void) {
     PadConfig cfg;
     PadState state;
@@ -1007,6 +1067,7 @@ int main(void) {
     test_x86stub();
     test_menutable();
     test_vocations();
+    test_action_hud();
     test_key_config_signatures();
 
     if (g_fails) {

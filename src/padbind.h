@@ -160,6 +160,13 @@ int pad_palette_action(int action);
 uint16_t pad_palette_buttons(const PadConfig *cfg, int palette_action);
 int pad_effective_bind(const PadConfig *cfg, int action, uint16_t default_face, PadBind *out);
 void pad_effective_format(const PadConfig *cfg, int action, char *out, int out_size);
+/* For each HUD guide button, the field action bound to the held modifiers
+ * plus that button, or -1. With held 0 it names single-button binds, falling
+ * back to defaults (the game's shipped binds, chord 0 empty when unknown);
+ * otherwise only binds this addon sets count. Returns how many guides name an
+ * action. */
+int pad_guide_actions(const PadConfig *cfg, const PadBind *defaults, uint16_t held, const int *buttons, int count,
+                      int *out);
 const char *pad_button_key(int button);
 const char *pad_button_label(int button);
 int pad_button_from_key(const char *key);

@@ -1345,6 +1345,10 @@ int gamehook_copy_masks(KeyMasks *masks) {
     return ready;
 }
 
+int gamehook_trigger_icons_hidden(void) {
+    return g_icon_branch && g_icon_state == (int)TRIGGER_ICONS_HIDE;
+}
+
 int gamehook_touch_original(KeyEntrySnap *snap) {
     int ready;
     if (!snap || !g_lock_ready) {

@@ -10,6 +10,8 @@ void gamehook_set_config(const PadConfig *cfg);
 void gamehook_tick(void);
 int gamehook_copy_config(PadConfig *cfg);
 int gamehook_copy_masks(KeyMasks *masks);
+/* Whether the trigger icons are hidden, leaving their guide slots to text. */
+int gamehook_trigger_icons_hidden(void);
 int gamehook_touch_original(KeyEntrySnap *snap);
 int gamehook_copy_chords(ChordTable *chords);
 /* The controller binding the client shipped for an action, before ours. */

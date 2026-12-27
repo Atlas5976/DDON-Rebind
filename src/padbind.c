@@ -56,9 +56,9 @@ static const OptionInfo k_options[PAD_OPT_COUNT] = {
      "Custom skills 1 and 2 use the Left Palette button as part of their chord, and custom skills 3 and 4 use the "
      "Right Palette button, matching the base game.",
      1},
-    {"HideTriggerIcons", "Hide trigger shortcut icons",
-     "Hides the multi shortcut and simple communication icons beside LT and RT on the controller HUD. Turn off to "
-     "show them again when no palette is held, as the base game does.",
+    {"HideTriggerIcons", "Trigger labels instead of icons",
+     "Replaces the multi shortcut and simple communication icons beside LT and RT on the controller HUD with text. "
+     "The full edition names the actions bound to LT and RT. Turn off to show the icons as the base game does.",
      1}
 };
 
@@ -601,6 +601,63 @@ void pad_effective_format(const PadConfig *cfg, int action, char *out, int out_s
     }
     pad_effective_bind(cfg, action, 0, &effective);
     pad_bind_format(&effective, out, out_size);
+}
+
+static int guide_bind(const PadConfig *cfg, const PadBind *defaults, int action, int with_defaults, PadBind *out) {
+    uint16_t face = 0;
+    if (defaults) {
+        face = (uint16_t)(defaults[action].chord[0].buttons & (uint16_t)~pad_modifier_bits());
+    }
+    if (pad_effective_bind(cfg, action, face, out)) {
+        return 1;
+    }
+    if (!with_defaults || !defaults || !pad_chord_is_keep(cfg->bind[action].chord[0]) ||
+        defaults[action].chord[0].buttons == 0) {
+        return 0;
+    }
+    *out = defaults[action];
+    return 1;
+}
+
+int pad_guide_actions(const PadConfig *cfg, const PadBind *defaults, uint16_t held, const int *buttons, int count,
+                      int *out) {
+    int found = 0;
+    int i;
+    if (!cfg || !buttons || !out) {
+        return 0;
+    }
+    for (i = 0; i < count; i++) {
+        out[i] = -1;
+    }
+    if (!cfg->enabled) {
+        return 0;
+    }
+    for (i = 0; i < count; i++) {
+        uint16_t bit;
+        int action;
+        if (buttons[i] < 0 || buttons[i] >= PAD_BTN_COUNT) {
+            continue;
+        }
+        bit = pad_button_bit(buttons[i]);
+        if (held & bit) {
+            continue;
+        }
+        for (action = 0; action < PAD_ACT_COUNT && out[i] < 0; action++) {
+            PadBind bind;
+            int alt;
+            if (k_actions[action].tab == TAB_MENU || !guide_bind(cfg, defaults, action, held == 0, &bind)) {
+                continue;
+            }
+            for (alt = 0; alt < PAD_CHORD_ALT; alt++) {
+                if (!pad_chord_is_keep(bind.chord[alt]) && bind.chord[alt].buttons == (uint16_t)(held | bit)) {
+                    out[i] = action;
+                    found++;
+                    break;
+                }
+            }
+        }
+    }
+    return found;
 }
 
 const char *pad_button_key(int button) {
