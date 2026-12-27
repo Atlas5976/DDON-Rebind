@@ -27,6 +27,8 @@ int key_snap_query(const KeyEntrySnap *snap, const KeyMasks *masks, int get_type
 #define KEY_SELECT 0x50
 #define KEY_MENU_SHORTCUT_FIRST 0x2F
 #define KEY_MENU_SHORTCUT_LAST 0x36
+/* High Scepter's Ruin Blade: pressed once to aim, and again while aiming to fire. */
+#define KEY_RUIN_BLADE 0x83
 
 enum {
     CHORD_GROUP_NONE = 0,

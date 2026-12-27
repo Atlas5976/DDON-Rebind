@@ -478,7 +478,42 @@ static void log_menu_shortcut(int kb, int type, uint32_t result) {
     }
 }
 
+/* Each place the client reads Ruin Blade is logged once with its binding, and
+ * every press it reads is logged with that place, so a log shows whether the
+ * firing press reached the client. */
+static void log_ruin_blade(uintptr_t caller, uint32_t result, const char *held_back) {
+    static uintptr_t sites[4];
+    static int site_count;
+    char line[160];
+    int i;
+    for (i = 0; i < site_count && sites[i] != caller; i++) {
+    }
+    if (i == site_count && site_count < (int)(sizeof(sites) / sizeof(sites[0]))) {
+        ChordTable chords;
+        char bound[48] = "no controller button";
+        sites[site_count++] = caller;
+        if (gamehook_copy_chords(&chords) && chords.ready && chords.chord[KEY_RUIN_BLADE][0]) {
+            PadChord chord;
+            chord.buttons = chords.chord[KEY_RUIN_BLADE][0];
+            pad_chord_format(chord, bound, sizeof(bound));
+        }
+        snprintf(line, sizeof(line), "Ruin Blade: the game reads it at %08lX (bound to %s)", (unsigned long)caller,
+                 bound);
+        pad_runtime_log(line);
+    }
+    if (!result) {
+        return;
+    }
+    if (held_back) {
+        snprintf(line, sizeof(line), "Ruin Blade press at %08lX held back: %s", (unsigned long)caller, held_back);
+    } else {
+        snprintf(line, sizeof(line), "Ruin Blade pressed, read at %08lX", (unsigned long)caller);
+    }
+    pad_runtime_log(line);
+}
+
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
     uint32_t result;
     int paired = g_pending_touch && g_pending_type == type && g_pending_mode == mode && g_pending_pad == pad_id;
     g_pending_touch = 0;
@@ -494,6 +529,18 @@ static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int
         g_pending_type = type;
         g_pending_mode = mode;
         g_pending_pad = pad_id;
+    }
+    if (kb == KEY_RUIN_BLADE && type == PAD_GET_TRG && mode == 0) {
+        const char *held_back = NULL;
+        if (result && chord_shadowed(kb, type)) {
+            held_back = "a longer chord on the same buttons is held";
+        } else if (result && yields_to_touch(kb, type)) {
+            held_back = "Interact's prompt is up on the same buttons";
+        }
+        log_ruin_blade(caller, result, held_back);
+        if (held_back) {
+            return 0;
+        }
     }
     if (result && mode == 0 && (chord_shadowed(kb, type) || yields_to_touch(kb, type))) {
         return 0;
