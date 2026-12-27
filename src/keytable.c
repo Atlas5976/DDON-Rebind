@@ -174,6 +174,44 @@ static void assign_mask(KeyMasks *masks, int button, uint32_t mask) {
     }
 }
 
+/* The client's pad word keeps Back, the stick clicks, Start and the D-pad in
+ * its low byte. Back and Start are learned only from Chat and the game menu,
+ * so moving those actions off their buttons would otherwise leave the
+ * buttons unusable for any other binding. */
+static const struct {
+    int button;
+    uint32_t mask;
+} k_fallback_masks[] = {
+    {BTN_BACK, 0x0001},
+    {BTN_LS, 0x0002},
+    {BTN_RS, 0x0004},
+    {BTN_START, 0x0008},
+    {BTN_DPAD_UP, 0x0010},
+    {BTN_DPAD_RIGHT, 0x0020},
+    {BTN_DPAD_DOWN, 0x0040},
+    {BTN_DPAD_LEFT, 0x0080}
+};
+
+static void learn_fallback_masks(KeyMasks *masks) {
+    int i;
+    for (i = 0; i < (int)(sizeof(k_fallback_masks) / sizeof(k_fallback_masks[0])); i++) {
+        int button;
+        int taken = 0;
+        if (masks->button[k_fallback_masks[i].button] != 0) {
+            continue;
+        }
+        for (button = 0; button < PAD_BTN_COUNT; button++) {
+            if (masks->button[button] & k_fallback_masks[i].mask) {
+                taken = 1;
+                break;
+            }
+        }
+        if (!taken) {
+            masks->button[k_fallback_masks[i].button] = k_fallback_masks[i].mask;
+        }
+    }
+}
+
 static void learn_modifier_flags(KeyMasks *masks) {
     int button;
     int i;
@@ -228,12 +266,13 @@ int key_learn_masks(const KeyMem *mem, uintptr_t pointers, const KeyLayout *layo
             assign_mask(masks, BTN_B, snap.pad);
         }
     }
-    learn_modifier_flags(masks);
     for (i = 0; i < PAD_BTN_COUNT; i++) {
         if (masks->button[i]) {
             learned++;
         }
     }
+    learn_fallback_masks(masks);
+    learn_modifier_flags(masks);
     masks->ready = learned >= 6 && masks->button[BTN_A] && masks->button[BTN_B] &&
                    masks->button[BTN_A] != masks->button[BTN_B] &&
                    (!masks->button[BTN_Y] || masks->button[BTN_Y] != masks->button[BTN_B]) &&

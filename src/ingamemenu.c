@@ -238,6 +238,27 @@ static int menu_item_row(int item) {
     return item_is_option(item) ? item - PAD_ACT_COUNT : pad_tab_row(item);
 }
 
+/* Labels are UTF-8, as the game's own text is. */
+static void draw_utf8(HDC dc, const char *text, RECT *rect, UINT format) {
+    WCHAR wide[512];
+    int count = MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, wide, (int)(sizeof(wide) / sizeof(wide[0])));
+    if (count <= 0) {
+        DrawTextA(dc, text ? text : "", -1, rect, format);
+        return;
+    }
+    DrawTextW(dc, wide, -1, rect, format);
+}
+
+static void text_out_utf8(HDC dc, int x, int y, const char *text) {
+    WCHAR wide[256];
+    int count = MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, wide, (int)(sizeof(wide) / sizeof(wide[0])));
+    if (count <= 0) {
+        TextOutA(dc, x, y, text ? text : "", text ? (int)strlen(text) : 0);
+        return;
+    }
+    TextOutW(dc, x, y, wide, count - 1);
+}
+
 static const char *item_label(int item) {
     return item_is_option(item) ? pad_option_label(item - PAD_ACT_COUNT) : pad_action_label(item);
 }
@@ -634,11 +655,11 @@ static void draw_tooltip(IDirect3DDevice9 *device, int action, float panel_left,
     rect.top = 8;
     rect.right = TOOLTIP_W - 12;
     rect.bottom = 30;
-    DrawTextA(memory, item_label(action), -1, &rect, DT_LEFT | DT_SINGLELINE);
+    draw_utf8(memory, item_label(action), &rect, DT_LEFT | DT_SINGLELINE);
     SetTextColor(memory, RGB(220, 214, 200));
     rect.top = 32;
     rect.bottom = TOOLTIP_H - 8;
-    DrawTextA(memory, hint, -1, &rect, DT_LEFT | DT_WORDBREAK);
+    draw_utf8(memory, hint, &rect, DT_LEFT | DT_WORDBREAK);
     {
         unsigned char *pixels = (unsigned char *)bits;
         int i;
@@ -784,7 +805,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
             }
             snprintf(line, sizeof(line), "%s", item_label(action));
             SetTextColor(memory, action == view.selected ? RGB(255, 236, 190) : RGB(220, 214, 200));
-            TextOutA(memory, 24, 118 + row * 32, line, (int)strlen(line));
+            text_out_utf8(memory, 24, 118 + row * 32, line);
             TextOutA(memory, 460, 118 + row * 32, view.binds[action], (int)strlen(view.binds[action]));
         }
 
@@ -793,7 +814,7 @@ static void draw_panel(IDirect3DDevice9 *device) {
         rect.top = PANEL_H - 52;
         rect.right = PANEL_W - 18;
         rect.bottom = PANEL_H - 12;
-        DrawTextA(memory, view.status, -1, &rect, DT_LEFT | DT_WORDBREAK);
+        draw_utf8(memory, view.status, &rect, DT_LEFT | DT_WORDBREAK);
     }
 
     /* GDI leaves alpha at 0. Make drawn pixels opaque enough to read over the game. */

@@ -149,6 +149,33 @@ int chord_table_yields_to_touch(const ChordTable *table, int kb, uint16_t held) 
     return 0;
 }
 
+int key_is_menu_shortcut(int kb) {
+    return kb >= KEY_MENU_SHORTCUT_FIRST && kb <= KEY_MENU_SHORTCUT_LAST;
+}
+
+int chord_table_yields_to_menu_shortcut(const ChordTable *table, int kb, uint16_t held) {
+    int i;
+    if (!table || !table->ready || (kb != KEY_CHAT && kb != KEY_SELECT)) {
+        return 0;
+    }
+    for (i = 0; i < PAD_CHORD_ALT; i++) {
+        uint16_t chord = table->chord[kb][i];
+        int other;
+        if (chord == 0 || (chord & held) != chord) {
+            continue;
+        }
+        for (other = KEY_MENU_SHORTCUT_FIRST; other <= KEY_MENU_SHORTCUT_LAST; other++) {
+            int j;
+            for (j = 0; j < PAD_CHORD_ALT; j++) {
+                if (table->chord[other][j] == chord) {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 /* The client checks that a binding's own modifiers are held but never that
  * other modifiers are up, so X also fires while RT+X is pressed. A chord is
  * set aside when a longer chord on the same button is fully held. */

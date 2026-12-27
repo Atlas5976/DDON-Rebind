@@ -1166,10 +1166,12 @@ static void discover(void) {
             g_tables_at_pass = g_table_count;
             publish_snapshot();
             snprintf(line, sizeof(line),
-                     "learned masks A=%08lX B=%08lX X=%08lX Y=%08lX LB=%08lX LT=%08lX LB flag=%04X tables=%d",
+                     "learned masks A=%08lX B=%08lX X=%08lX Y=%08lX LB=%08lX LT=%08lX Back=%08lX Start=%08lX "
+                     "LB flag=%04X tables=%d",
                      (unsigned long)g_masks.button[BTN_A], (unsigned long)g_masks.button[BTN_B],
                      (unsigned long)g_masks.button[BTN_X], (unsigned long)g_masks.button[BTN_Y],
                      (unsigned long)g_masks.button[BTN_LB], (unsigned long)g_masks.button[BTN_LT],
+                     (unsigned long)g_masks.button[BTN_BACK], (unsigned long)g_masks.button[BTN_START],
                      g_masks.modifier_flag[BTN_LB], g_table_count);
             log_line(line);
             break;

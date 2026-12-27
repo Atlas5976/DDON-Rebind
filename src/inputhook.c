@@ -432,6 +432,39 @@ static int yields_to_touch(int kb, int type) {
     return chord_table_yields_to_touch(&chords, kb, pad_state_bits(state, chords.trigger_threshold));
 }
 
+static int yields_to_menu_shortcut(int kb, int type) {
+    ChordTable chords;
+    PadState now;
+    PadState before;
+    const PadState *state;
+    if ((kb != KEY_CHAT && kb != KEY_SELECT) || !pad_runtime_pad_state(&now, &before) ||
+        !gamehook_copy_chords(&chords)) {
+        return 0;
+    }
+    state = (type == PAD_GET_REL || type == PAD_GET_OLD) ? &before : &now;
+    return chord_table_yields_to_menu_shortcut(&chords, kb, pad_state_bits(state, chords.trigger_threshold));
+}
+
+static void log_menu_shortcut(int kb, int type, uint32_t result) {
+    static int logged_check;
+    static int logged_yield;
+    char line[96];
+    if (type == PAD_GET_REL && key_is_menu_shortcut(kb)) {
+        if (!logged_check) {
+            logged_check = 1;
+            pad_runtime_log("menu shortcuts: the game is checking them");
+        }
+        if (result) {
+            snprintf(line, sizeof(line), "menu shortcut %02X pressed", kb);
+            pad_runtime_log(line);
+        }
+    } else if (result && !logged_yield && (kb == KEY_CHAT || kb == KEY_SELECT)) {
+        logged_yield = 1;
+        snprintf(line, sizeof(line), "chat %02X gave way to a menu shortcut on the same buttons", kb);
+        pad_runtime_log(line);
+    }
+}
+
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
     uint32_t result;
     int paired = g_pending_touch && g_pending_type == type && g_pending_mode == mode && g_pending_pad == pad_id;
@@ -451,6 +484,13 @@ static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int
     }
     if (result && mode == 0 && (chord_shadowed(kb, type) || yields_to_touch(kb, type))) {
         return 0;
+    }
+    if (result && mode == 0 && yields_to_menu_shortcut(kb, type)) {
+        log_menu_shortcut(kb, type, result);
+        return 0;
+    }
+    if (mode == 0 && type == PAD_GET_REL && key_is_menu_shortcut(kb)) {
+        log_menu_shortcut(kb, type, result);
     }
     return result;
 }

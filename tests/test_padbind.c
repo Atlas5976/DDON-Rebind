@@ -530,7 +530,7 @@ static void test_vocations(void) {
                pad_voc_action_label(10, ACT_ELIXIR) == NULL &&
                strcmp(pad_voc_action_label(8, ACT_SWITCH_ARROWS), "Healing Shroud") == 0 &&
                strcmp(pad_voc_action_label(3, ACT_SHOOT), "Loose") == 0 &&
-               strcmp(pad_voc_action_label(10, ACT_JOB3), "Scath Move") == 0,
+               strcmp(pad_voc_action_label(10, ACT_JOB3), "Scáth Move") == 0,
            "job rows use the game's skill names on the slot the controller reads");
     expect(strcmp(pad_voc_action_label(7, ACT_GUARD), "Left Palette") == 0,
            "every vocation keeps both palettes");
@@ -1016,6 +1016,19 @@ int main(void) {
         expect(pad_mask_buttons(0x4100, &masks) == (uint16_t)(pad_button_bit(BTN_LB) | pad_button_bit(BTN_X)),
                "a chord mask decodes to every button it names");
         expect(pad_mask_buttons(0, &masks) == 0, "an empty mask names no buttons");
+        {
+            KeyMasks fallback;
+            put_u16(fake.bytes, OBJS + 0x50 * KEY_OBJECT_SIZE + 12, 0);
+            put_u16(fake.bytes, OBJS + 0x3D * KEY_OBJECT_SIZE + 12, 0);
+            expect(key_learn_masks(&mem, PTRS, &layout, &fallback) && fallback.button[BTN_BACK] == 0x0001 &&
+                       fallback.button[BTN_START] == 0x0008,
+                   "Back and Start keep the client's pad bits when Chat and the game menu are unbound");
+            put_u16(fake.bytes, OBJS + 0x3D * KEY_OBJECT_SIZE + 12, 1);
+            expect(key_learn_masks(&mem, PTRS, &layout, &fallback) && fallback.button[BTN_START] == 0x0010 &&
+                       fallback.button[BTN_DPAD_UP] == 0,
+                   "a fallback bit already used by a learned button is left unassigned");
+            put_u16(fake.bytes, OBJS + 0x50 * KEY_OBJECT_SIZE + 12, 1);
+        }
 
         put_u32(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 16, 0x4200); /* custom skill 3 RB+X */
         put_u16(fake.bytes, OBJS + 0x0E * KEY_OBJECT_SIZE + 12, 0x0005);
@@ -1199,6 +1212,18 @@ int main(void) {
                        !chord_table_yields_to_touch(&chords, pad_action_kb(ACT_JOB3), pad_button_bit(BTN_X)) &&
                        !chord_table_yields_to_touch(&chords, 0x3B, pad_button_bit(BTN_B)),
                    "other chords, other buttons, and menu cancel keep firing");
+            expect(!chord_table_yields_to_menu_shortcut(&chords, 0x39, pad_button_bit(BTN_BACK)),
+                   "Chat keeps Back while no menu shortcut uses it");
+            pad_bind_parse("Back", &shadow_cfg.bind[ACT_OPEN_MAP]);
+            chord_table_build(&chords, &shadow_cfg, &masks, original);
+            expect(chord_table_yields_to_menu_shortcut(&chords, 0x39, pad_button_bit(BTN_BACK)) &&
+                       chord_table_yields_to_menu_shortcut(&chords, 0x50, pad_button_bit(BTN_BACK)),
+                   "Chat gives way to a menu shortcut bound to the same button");
+            expect(!chord_table_yields_to_menu_shortcut(&chords, 0x36, pad_button_bit(BTN_BACK)) &&
+                       !chord_table_yields_to_menu_shortcut(&chords, 0x0C, pad_button_bit(BTN_BACK)) &&
+                       !chord_table_yields_to_menu_shortcut(&chords, 0x39, pad_button_bit(BTN_X)),
+                   "the menu shortcut itself and other actions keep firing");
+            pad_bind_parse("None", &shadow_cfg.bind[ACT_OPEN_MAP]);
             shadow_cfg.enabled = 0;
             chord_table_build(&chords, &shadow_cfg, &masks, original);
             expect(!chord_table_shadowed(&chords, 0x0C, rt_x), "nothing is set aside while bindings are off");
