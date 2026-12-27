@@ -682,9 +682,11 @@ void pad_guide_singles(const PadConfig *cfg, const PadBind *defaults, const int 
         for (action = 0; action < PAD_ACT_COUNT && !client; action++) {
             PadBind bind;
             /* A palette only names its button while held, when the client
-             * shows its own guides. */
+             * shows its own guides; Interact and Grab only while their
+             * prompts are up. */
             if (k_actions[action].tab == TAB_MENU || action == ACT_GUARD || action == ACT_ATTRACT ||
-                !guide_bind(cfg, defaults, action, 1, &bind) || !bind_has(&bind, pad_button_bit(buttons[i]))) {
+                action == ACT_INTERACT || action == ACT_GRAB || !guide_bind(cfg, defaults, action, 1, &bind) ||
+                !bind_has(&bind, pad_button_bit(buttons[i]))) {
                 continue;
             }
             if (guided_by_client(action)) {
@@ -983,7 +985,7 @@ typedef struct VocationInfo {
 } VocationInfo;
 
 static const VocationInfo k_vocations[PAD_VOC_COUNT + 1] = {
-    {"All Vocations", "", ""},
+    {"Shared Layout", "", ""},
     {"Fighter", "Fighter", "Fi"},
     {"Seeker", "Seeker", "Se"},
     {"Hunter", "Hunter", "Hu"},

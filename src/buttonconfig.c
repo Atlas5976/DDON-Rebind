@@ -49,6 +49,8 @@
  * client sizes those for one or two icons. */
 #define SMALL_TEXT "<SIZE 14>"
 #define SMALL_TEXT_END "</SIZE>"
+#define OVERRIDE_TEXT "<COL ffdc78>"
+#define OVERRIDE_TEXT_END "</COL>"
 
 typedef struct NativeObject {
     const void *const *vtable;
@@ -286,6 +288,8 @@ static void format_code(uint16_t code, char *out, size_t size) {
 
 static const char *row_label(int cat, int row) {
     static char text[256];
+    static char marked[300];
+    const char *label;
     int action;
     if (cat == CAT_OPTIONS) {
         return pad_option_label(row);
@@ -294,14 +298,20 @@ static const char *row_label(int cat, int row) {
     if (action < 0) {
         return "";
     }
-    if (cat == CAT_JOB) {
-        if (g_voc > 0) {
-            return pad_voc_action_label(g_voc, action);
-        }
+    if (cat == CAT_JOB && g_voc <= 0) {
         pad_voc_combined_label(action, 1, text, (int)sizeof(text));
         return text;
     }
-    return pad_action_label(action);
+    label = cat == CAT_JOB ? pad_voc_action_label(g_voc, action) : NULL;
+    if (!label) {
+        label = pad_action_label(action);
+    }
+    if (!pad_profile_overrides(&g_view, g_voc, action)) {
+        return label;
+    }
+    /* Gold marks a binding this vocation sets over the shared layout. */
+    snprintf(marked, sizeof(marked), OVERRIDE_TEXT "%s" OVERRIDE_TEXT_END, label);
+    return marked;
 }
 
 static int row_serial(int cat, int row) {
@@ -907,7 +917,7 @@ static const char *sub_menu_message(uint32_t index) {
     case SUB_MENU_MESSAGE_REVERT:
         return "Revert";
     case SUB_MENU_MESSAGE_DEFAULT:
-        return "Reset to Default";
+        return g_voc > 0 ? "Use Shared Layout" : "Reset to Default";
     default:
         return NULL;
     }
@@ -935,7 +945,7 @@ const char *buttonconfig_message(uint32_t gmd, uint32_t index) {
         return "This button can't be changed";
     case KC_MESSAGE_MODIFIER_NOTE:
         return "Hold a shoulder button, trigger or stick button with another button to bind a combination. "
-               "Y applies and closes.";
+               "Gold rows are a vocation's own and override the Shared Layout. Y applies and closes.";
     case KC_MESSAGE_PRESS_KEY:
         return "Press the button or combination to set. Esc cancels, Delete clears.";
     case KC_MESSAGE_BLANK_KEYS:

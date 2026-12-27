@@ -35,6 +35,7 @@ static uint32_t g_skill_slot[4];
 static uint32_t g_skill_manager;
 static SkillNameFn g_skill_name;
 static uint32_t g_skill_checked;
+static volatile uint32_t g_prompt_hits;
 
 static void log_text(const char *text) {
     if (g_log) {
@@ -128,6 +129,12 @@ static int is_trigger(int button) {
     return button == BTN_LT || button == BTN_RT;
 }
 
+/* Interact and Grab name their button only while a prompt is up. */
+static int contextual(int button) {
+    return pad_guide_on_button(&g_cfg, g_defaults, ACT_INTERACT, button) ||
+           pad_guide_on_button(&g_cfg, g_defaults, ACT_GRAB, button);
+}
+
 static void hide_icon(uint32_t hud, int button) {
     uint32_t icon;
     if (!g_set_visible || !is_trigger(button)) {
@@ -150,6 +157,8 @@ static void __cdecl guide_frame(uint32_t hud, uint32_t player) {
     uint16_t held = 0;
     int palette;
     int i;
+    pad_runtime_set_prompt(g_prompt_hits != 0);
+    g_prompt_hits = 0;
     refresh();
     if (!g_ready || !g_cfg.enabled) {
         return;
@@ -182,7 +191,7 @@ static void __cdecl guide_frame(uint32_t hud, uint32_t player) {
             if (!palette) {
                 text[i] = guide_label(actions[i], player);
             }
-        } else if (!palette && singles[i] >= 0) {
+        } else if (!palette && singles[i] >= 0 && (!contextual(button) || !text[i] || !text[i][0])) {
             text[i] = guide_label(singles[i], player);
         }
     }
@@ -204,6 +213,30 @@ static int hook_guides(uintptr_t hit) {
     x86_call(&stub, original);
     x86_jmp(&stub, (uint32_t)(hit + SIG_HUD_GUIDES_HOOK_LEN));
     return code_finish_stub(&stub) && code_patch_jmp(hit, SIG_HUD_GUIDES_HOOK_LEN, (uint32_t)(uintptr_t)code);
+}
+
+static int hook_prompt(uintptr_t hit) {
+    static const uint8_t count[] = {0xFF, 0x05};
+    uint8_t *code = code_stub_space(32);
+    X86Stub stub;
+    if (!code) {
+        return 0;
+    }
+    x86_init(&stub, code, 32, (uint32_t)(uintptr_t)code);
+    x86_bytes(&stub, count, sizeof(count));
+    x86_u32(&stub, (uint32_t)(uintptr_t)&g_prompt_hits);
+    x86_bytes(&stub, (const uint8_t *)hit, SIG_TOUCH_PROMPT_HOOK_LEN);
+    x86_jmp(&stub, (uint32_t)(hit + SIG_TOUCH_PROMPT_HOOK_LEN));
+    return code_finish_stub(&stub) && code_patch_jmp(hit, SIG_TOUCH_PROMPT_HOOK_LEN, (uint32_t)(uintptr_t)code);
+}
+
+static void find_prompt(void) {
+    uintptr_t hit = 0;
+    if (gamehook_find_code(SIG_TOUCH_PROMPT, NULL, NULL, &hit) != 1 || !hook_prompt(hit)) {
+        log_text("controller HUD: interact prompt not found, shared buttons do not give way to Interact");
+        return;
+    }
+    log_text("controller HUD: shared buttons give way to Interact prompts");
 }
 
 static uint32_t call_target(uintptr_t at) {
@@ -269,5 +302,6 @@ void actionhud_install(void (*log)(const char *line)) {
     }
     find_icons();
     find_skill_names();
+    find_prompt();
     log_text("controller HUD: button guides follow the bindings");
 }

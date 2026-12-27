@@ -125,6 +125,27 @@ void chord_table_build(ChordTable *table, const PadConfig *cfg, const KeyMasks *
     table->ready = 1;
 }
 
+int chord_table_yields_to_touch(const ChordTable *table, int kb, uint16_t held) {
+    int i;
+    int j;
+    if (!table || !table->ready || kb == KEY_TOUCH || kb < 0 || kb >= KEY_TABLE_LEN ||
+        table->group[kb] != CHORD_GROUP_FIELD) {
+        return 0;
+    }
+    for (i = 0; i < PAD_CHORD_ALT; i++) {
+        uint16_t chord = table->chord[kb][i];
+        if (chord == 0 || (chord & held) != chord) {
+            continue;
+        }
+        for (j = 0; j < PAD_CHORD_ALT; j++) {
+            if (table->chord[KEY_TOUCH][j] == chord) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* The client checks that a binding's own modifiers are held but never that
  * other modifiers are up, so X also fires while RT+X is pressed. A chord is
  * set aside when a longer chord on the same button is fully held. */

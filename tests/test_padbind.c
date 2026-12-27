@@ -516,7 +516,7 @@ static void test_vocations(void) {
     const char *path = "/tmp/ddo_padbind_voc_test.ini";
 
     expect(strcmp(pad_voc_name(5), "Shield Sage") == 0 && strcmp(pad_voc_key(5), "ShieldSage") == 0 &&
-               strcmp(pad_voc_name(0), "All Vocations") == 0,
+               strcmp(pad_voc_name(0), "Shared Layout") == 0,
            "vocation ids follow the client's job enum");
     expect(pad_voc_from_key("ElementArcher") == 8 && pad_voc_from_key("High Scepter") == 11 &&
                pad_voc_from_key("Nobody") < 0,
@@ -531,7 +531,7 @@ static void test_vocations(void) {
     count = pad_voc_job_actions(1, actions, PAD_ACT_COUNT);
     expect(count == 3 && actions[0] == ACT_GUARD && actions[1] == ACT_ATTRACT && actions[2] == ACT_LINKING_THROW,
            "Fighter lists only the job actions it uses");
-    expect(pad_voc_job_actions(0, NULL, 0) == pad_tab_action_count(1), "All Vocations lists every job action");
+    expect(pad_voc_job_actions(0, NULL, 0) == pad_tab_action_count(1), "the shared layout lists every job action");
     pad_voc_combined_label(ACT_LINKING_THROW, 0, text, (int)sizeof(text));
     expect(strcmp(text, "(Fi/Se/Wa) Linking Throw") == 0, "shared names are grouped like the client does");
     pad_voc_combined_label(ACT_JOB2, 1, text, (int)sizeof(text));
@@ -575,6 +575,14 @@ static void test_action_hud(void) {
     size_t at = 1;
     int i;
 
+    {
+        static const uint8_t prompt[] = {0x6A, 0x01, 0xFF, 0xB4, 0x9F, 0x00, 0x20, 0x00, 0x00, 0x8B,
+                                         0xCF, 0x6A, 0x20, 0xE8, 0xD3, 0xE5, 0xFF, 0xFF};
+        size_t hit = 1;
+        expect(code_find_unique(prompt, sizeof(prompt), SIG_TOUCH_PROMPT, &hit) && hit == 0 &&
+                   prompt[SIG_TOUCH_PROMPT_HOOK_LEN] == 0x8B,
+               "SIG_TOUCH_PROMPT matches the client bytes and hooks whole instructions");
+    }
     expect(code_find_unique(code, sizeof(code), SIG_HUD_GUIDES, &at) && at == 0 &&
                x86_rel_target(code + SIG_HUD_GUIDES_CALL, 0x00D317DFu + SIG_HUD_GUIDES_CALL) == 0x0043AB60u &&
                code[SIG_HUD_GUIDES_HOOK_LEN] == 0x68,
@@ -647,6 +655,11 @@ static void test_action_hud(void) {
     cfg.bind[ACT_JOB3].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_A));
     pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
     expect(out[5] == -1, "a chord is not a single-button label");
+    cfg.bind[ACT_JOB3].chord[0].buttons = pad_button_bit(BTN_B);
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[3] == ACT_JOB3 && pad_guide_on_button(&cfg, defaults, ACT_INTERACT, BTN_B),
+           "a job action sharing B with Interact and Grab names B when no prompt shows");
+    cfg.bind[ACT_JOB3].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_A));
 
     expect(pad_guide_icon_action(defaults, BTN_LT) == ACT_MULTI && pad_guide_icon_action(defaults, BTN_RT) == ACT_QUICKCHAT &&
                pad_guide_icon_action(defaults, BTN_X) == -1 && pad_guide_icon_action(NULL, BTN_RT) == ACT_QUICKCHAT,
@@ -1091,6 +1104,17 @@ int main(void) {
             expect(!chord_table_shadowed(&chords, 0x38, rt_x), "a trigger-only binding is never set aside");
             expect(!chord_table_shadowed(&chords, 0x0C, (uint16_t)(pad_button_bit(BTN_LT) | pad_button_bit(BTN_X))),
                    "a held modifier with no chord of its own leaves X alone");
+            shadow_cfg.bind[ACT_JOB3].chord[0].buttons = pad_button_bit(BTN_B);
+            shadow_cfg.bind[ACT_JOB2].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_B));
+            chord_table_build(&chords, &shadow_cfg, &masks, original);
+            expect(chord_table_yields_to_touch(&chords, pad_action_kb(ACT_JOB3), pad_button_bit(BTN_B)) &&
+                       !chord_table_yields_to_touch(&chords, KEY_TOUCH, pad_button_bit(BTN_B)),
+                   "a job action sharing B with Interact gives way while a prompt is up");
+            expect(!chord_table_yields_to_touch(&chords, pad_action_kb(ACT_JOB2),
+                                                (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_B))) &&
+                       !chord_table_yields_to_touch(&chords, pad_action_kb(ACT_JOB3), pad_button_bit(BTN_X)) &&
+                       !chord_table_yields_to_touch(&chords, 0x3B, pad_button_bit(BTN_B)),
+                   "other chords, other buttons, and menu cancel keep firing");
             shadow_cfg.enabled = 0;
             chord_table_build(&chords, &shadow_cfg, &masks, original);
             expect(!chord_table_shadowed(&chords, 0x0C, rt_x), "nothing is set aside while bindings are off");

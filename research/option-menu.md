@@ -105,6 +105,7 @@ Custom skill names: `0x100c040` (thiscall on the player, palette index 0 to 3) r
 | Site | Pattern | Change |
 | --- | --- | --- |
 | `0xd3177d` | `SIG_TRIGGER_ICONS` | With the option byte `[0x22044a0]+0x4ad7` clear, the client shows the icons at `+0xa20` and `+0xa3c` (`0x158eca0(obj, visible)` sets bit 0 of `obj+0x54`) and blanks the LT and RT guides; set, it hides the icons and keeps the text. The addon leaves this branch alone and reads the icon fields and `0x158eca0` from it |
+| `0xd30b4b` | `SIG_TOUCH_PROMPT` | Reached only while a touch prompt is up: it files `button_guide` messages 1 to 8 (Examine, Speak, Rescue, Revive, Sit, Stand, bath in and out) or 32 (Put) under the touch pad slot `0x20`. A counter hook marks the frame; the input hook then answers "not pressed" for field actions whose held chord equals Interact's (key-custom entry `0x02`) |
 | `0xd31739` | `SIG_PALETTE_MODE` | Gives `0xc82ac0`, so idle labels stay off while the game shows its palette guides |
 | `0x100c040` | `SIG_CUSTOM_SKILL` | Gives the palette object, active palette, and per-slot skill id fields |
 | `0xd31246` | `SIG_SKILL_NAME` | Gives the GUI manager global and `0xb77c30` |

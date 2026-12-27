@@ -420,24 +420,36 @@ static int chord_shadowed(int kb, int type) {
     return chord_table_shadowed(&chords, kb, pad_state_bits(state, chords.trigger_threshold));
 }
 
+static int yields_to_touch(int kb, int type) {
+    ChordTable chords;
+    PadState now;
+    PadState before;
+    const PadState *state;
+    if (!pad_runtime_prompt_up() || !pad_runtime_pad_state(&now, &before) || !gamehook_copy_chords(&chords)) {
+        return 0;
+    }
+    state = (type == PAD_GET_REL || type == PAD_GET_OLD) ? &before : &now;
+    return chord_table_yields_to_touch(&chords, kb, pad_state_bits(state, chords.trigger_threshold));
+}
+
 static uint32_t __attribute__((thiscall)) hooked_get_key(void *self, int kb, int type, int mode, int pad_id) {
     uint32_t result;
     int paired = g_pending_touch && g_pending_type == type && g_pending_mode == mode && g_pending_pad == pad_id;
     g_pending_touch = 0;
-    if (kb == 0x02 && paired) {
+    if (kb == KEY_TOUCH && paired) {
         int grab = grab_query(type);
         if (grab >= 0) {
             return (uint32_t)grab;
         }
     }
     result = g_original(self, kb, type, mode, pad_id);
-    if (kb == 0x02 && !paired) {
+    if (kb == KEY_TOUCH && !paired) {
         g_pending_touch = 1;
         g_pending_type = type;
         g_pending_mode = mode;
         g_pending_pad = pad_id;
     }
-    if (result && mode == 0 && chord_shadowed(kb, type)) {
+    if (result && mode == 0 && (chord_shadowed(kb, type) || yields_to_touch(kb, type))) {
         return 0;
     }
     return result;

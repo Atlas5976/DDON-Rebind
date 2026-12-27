@@ -19,6 +19,12 @@ extern "C" {
 #define SIG_TRIGGER_ICONS_SET_VISIBLE 27
 #define SIG_TRIGGER_ICONS_RT 33
 
+/* uGUIActionPalette filing an Interact prompt (examine, speak, rescue,
+ * revive, sit, stand, bath, put) under the touch pad slot 0x20; reached only
+ * while one is up. The hook copies the two pushes it replaces. */
+#define SIG_TOUCH_PROMPT "6A 01 FF B4 9F 00 20 00 00 8B CF 6A 20 E8"
+#define SIG_TOUCH_PROMPT_HOOK_LEN 9
+
 /* uGUIActionPalette asking the player whether a custom skill palette is held
  * (thiscall, returns al); while it is, the client blanks every guide but the
  * palettes' own. */

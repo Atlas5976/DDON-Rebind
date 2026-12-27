@@ -168,7 +168,7 @@ int pad_guide_actions(const PadConfig *cfg, const PadBind *defaults, uint16_t he
 /* For each HUD guide button other than the triggers, an action bound to that
  * button alone which the client's own guides never name, or -1 to keep the
  * client's text. A button that also holds an action the client names, other
- * than a palette, keeps its text. */
+ * than a palette, Interact, or Grab, keeps its text. */
 void pad_guide_singles(const PadConfig *cfg, const PadBind *defaults, const int *buttons, int count, int *out);
 /* The action whose icon the client draws beside a trigger: the one shipped
  * on that trigger, multi shortcut or simple communication. */

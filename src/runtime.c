@@ -23,6 +23,10 @@ static PadState g_pad_before;
 static int g_pad_seen;
 static volatile LONG g_job;
 static void (*volatile g_poll_hook)(void);
+static volatile LONG g_prompt_up;
+static volatile DWORD g_prompt_tick;
+
+#define PROMPT_STALE_MS 250u
 
 static void apply_locked(void) {
     static PadConfig merged;
@@ -224,6 +228,15 @@ int pad_runtime_edit(int (*edit)(PadConfig *cfg, void *ctx), void *ctx) {
     read_stamp(&g_stamp);
     LeaveCriticalSection(&g_lock);
     return 1;
+}
+
+void pad_runtime_set_prompt(int up) {
+    g_prompt_tick = GetTickCount();
+    g_prompt_up = up ? 1 : 0;
+}
+
+int pad_runtime_prompt_up(void) {
+    return g_prompt_up && GetTickCount() - g_prompt_tick < PROMPT_STALE_MS;
 }
 
 int pad_runtime_job(void) {
