@@ -11,6 +11,11 @@
 #include <string.h>
 
 #define REFRESH_MS 250u
+#define THISCALL __attribute__((thiscall))
+
+typedef uint8_t(THISCALL *PaletteModeFn)(uint32_t player);
+typedef void(THISCALL *SetVisibleFn)(uint32_t object, uint8_t visible);
+typedef const char *(THISCALL *SkillNameFn)(uint32_t manager, uint32_t job, uint32_t skill);
 
 static void (*g_log)(const char *line);
 static int g_installed;
@@ -20,6 +25,16 @@ static PadConfig g_cfg;
 static PadBind g_defaults[PAD_ACT_COUNT];
 static int g_buttons[HUD_GUIDE_COUNT];
 static int g_job;
+
+static PaletteModeFn g_palette_mode;
+static SetVisibleFn g_set_visible;
+static uint32_t g_icon_field[2];
+static uint32_t g_skill_palette;
+static uint32_t g_skill_active;
+static uint32_t g_skill_slot[4];
+static uint32_t g_skill_manager;
+static SkillNameFn g_skill_name;
+static uint32_t g_skill_checked;
 
 static void log_text(const char *text) {
     if (g_log) {
@@ -60,10 +75,50 @@ static void refresh(void) {
     g_ready = 1;
 }
 
-static const char *guide_label(int action) {
+/* The name of the skill a custom skill action fires from the active
+ * palette, or NULL when the client has none to give. */
+static const char *custom_skill_name(uint32_t player, int action) {
+    uint32_t palette;
+    int32_t active;
+    uint32_t skill;
+    uint32_t manager;
+    const char *name;
+    if (!g_skill_name || !player || g_job <= 0 || action < ACT_CUSTOM1 || action > ACT_CUSTOM4) {
+        return NULL;
+    }
+    palette = *(const uint32_t *)(uintptr_t)(player + g_skill_palette);
+    if (!palette) {
+        return NULL;
+    }
+    if (palette != g_skill_checked) {
+        if (!code_readable(palette, g_skill_active + 4) || !code_readable(palette + g_skill_slot[0], 8) ||
+            !code_readable(palette + g_skill_slot[1], 8) || !code_readable(palette + g_skill_slot[2], 8) ||
+            !code_readable(palette + g_skill_slot[3], 8)) {
+            return NULL;
+        }
+        g_skill_checked = palette;
+    }
+    active = *(const int32_t *)(uintptr_t)(palette + g_skill_active);
+    if (active < 0 || active > 1) {
+        return NULL;
+    }
+    skill = *(const uint32_t *)(uintptr_t)(palette + g_skill_slot[action - ACT_CUSTOM1] + 4u * (uint32_t)active);
+    manager = *(const uint32_t *)(uintptr_t)g_skill_manager;
+    if (!skill || !manager) {
+        return NULL;
+    }
+    name = g_skill_name(manager, (uint32_t)g_job, skill);
+    return name && name[0] ? name : NULL;
+}
+
+static const char *guide_label(int action, uint32_t player) {
     const char *label;
     if (action < 0) {
         return "";
+    }
+    label = custom_skill_name(player, action);
+    if (label) {
+        return label;
     }
     label = pad_voc_action_label(g_job, action);
     return label ? label : pad_action_label(action);
@@ -73,14 +128,27 @@ static int is_trigger(int button) {
     return button == BTN_LT || button == BTN_RT;
 }
 
+static void hide_icon(uint32_t hud, int button) {
+    uint32_t icon;
+    if (!g_set_visible || !is_trigger(button)) {
+        return;
+    }
+    icon = *(const uint32_t *)(uintptr_t)(hud + g_icon_field[button == BTN_RT]);
+    if (icon) {
+        g_set_visible(icon, 0);
+    }
+}
+
 /* Runs on the game thread each HUD frame, after the client files its guide
- * text and before it draws it. */
-static void __cdecl guide_frame(uint32_t hud) {
+ * text and sets the trigger icons, and before it draws them. */
+static void __cdecl guide_frame(uint32_t hud, uint32_t player) {
     const char **text = (const char **)(uintptr_t)(hud + HUD_GUIDE_TEXT);
     int actions[HUD_GUIDE_COUNT];
+    int singles[HUD_GUIDE_COUNT];
     PadState now;
     PadState before;
     uint16_t held = 0;
+    int palette;
     int i;
     refresh();
     if (!g_ready || !g_cfg.enabled) {
@@ -92,25 +160,37 @@ static void __cdecl guide_frame(uint32_t hud) {
     if (held && pad_guide_actions(&g_cfg, g_defaults, held, g_buttons, HUD_GUIDE_COUNT, actions) > 0) {
         for (i = 0; i < HUD_GUIDE_COUNT; i++) {
             if (g_buttons[i] >= 0) {
-                text[i] = guide_label(actions[i]);
+                text[i] = guide_label(actions[i], player);
+                hide_icon(hud, g_buttons[i]);
             }
         }
         return;
     }
-    if (held || !gamehook_trigger_icons_hidden()) {
+    if (held) {
         return;
     }
+    palette = g_palette_mode && player && g_palette_mode(player);
     pad_guide_actions(&g_cfg, g_defaults, 0, g_buttons, HUD_GUIDE_COUNT, actions);
+    pad_guide_singles(&g_cfg, g_defaults, g_buttons, HUD_GUIDE_COUNT, singles);
     for (i = 0; i < HUD_GUIDE_COUNT; i++) {
-        if (is_trigger(g_buttons[i])) {
-            text[i] = guide_label(actions[i]);
+        int button = g_buttons[i];
+        if (is_trigger(button)) {
+            if (pad_guide_on_button(&g_cfg, g_defaults, pad_guide_icon_action(g_defaults, button), button)) {
+                continue;
+            }
+            hide_icon(hud, button);
+            if (!palette) {
+                text[i] = guide_label(actions[i], player);
+            }
+        } else if (!palette && singles[i] >= 0) {
+            text[i] = guide_label(singles[i], player);
         }
     }
 }
 
 static int hook_guides(uintptr_t hit) {
-    static const uint8_t save[] = {0x60, 0x57};
-    static const uint8_t restore[] = {0x83, 0xC4, 0x04, 0x61, 0x8B, 0xCD};
+    static const uint8_t save[] = {0x60, 0x55, 0x57};
+    static const uint8_t restore[] = {0x83, 0xC4, 0x08, 0x61, 0x8B, 0xCD};
     uint32_t original = x86_rel_target((const uint8_t *)(hit + SIG_HUD_GUIDES_CALL), (uint32_t)(hit + SIG_HUD_GUIDES_CALL));
     uint8_t *code = code_stub_space(48);
     X86Stub stub;
@@ -124,6 +204,51 @@ static int hook_guides(uintptr_t hit) {
     x86_call(&stub, original);
     x86_jmp(&stub, (uint32_t)(hit + SIG_HUD_GUIDES_HOOK_LEN));
     return code_finish_stub(&stub) && code_patch_jmp(hit, SIG_HUD_GUIDES_HOOK_LEN, (uint32_t)(uintptr_t)code);
+}
+
+static uint32_t call_target(uintptr_t at) {
+    return x86_rel_target((const uint8_t *)at, (uint32_t)at);
+}
+
+static void find_icons(void) {
+    uintptr_t hit = 0;
+    if (gamehook_find_code(SIG_TRIGGER_ICONS, NULL, NULL, &hit) != 1) {
+        log_text("controller HUD: trigger icons not found, they stay as the game draws them");
+        return;
+    }
+    g_icon_field[0] = code_read_u32((uint32_t)(hit + SIG_TRIGGER_ICONS_LT));
+    g_icon_field[1] = code_read_u32((uint32_t)(hit + SIG_TRIGGER_ICONS_RT));
+    g_set_visible = (SetVisibleFn)(uintptr_t)call_target(hit + SIG_TRIGGER_ICONS_SET_VISIBLE);
+    if (gamehook_find_code(SIG_PALETTE_MODE, NULL, NULL, &hit) == 1) {
+        g_palette_mode = (PaletteModeFn)(uintptr_t)call_target(hit + SIG_PALETTE_MODE_CALL);
+    } else {
+        log_text("controller HUD: palette check not found, palette guides may show moved actions");
+    }
+}
+
+static void find_skill_names(void) {
+    static const uint32_t slots[4] = SIG_CUSTOM_SKILL_SLOTS;
+    uintptr_t hit = 0;
+    int i;
+    if (gamehook_find_code(SIG_CUSTOM_SKILL, NULL, NULL, &hit) != 1) {
+        log_text("controller HUD: custom skill slots not found, custom skills keep their action names");
+        return;
+    }
+    g_skill_palette = code_read_u32((uint32_t)(hit + SIG_CUSTOM_SKILL_PALETTE));
+    g_skill_active = code_read_u32((uint32_t)(hit + SIG_CUSTOM_SKILL_ACTIVE));
+    for (i = 0; i < 4; i++) {
+        g_skill_slot[i] = code_read_u32((uint32_t)(hit + slots[i]));
+    }
+    if (gamehook_find_code(SIG_SKILL_NAME, NULL, NULL, &hit) != 1) {
+        log_text("controller HUD: skill names not found, custom skills keep their action names");
+        return;
+    }
+    g_skill_manager = code_read_u32((uint32_t)(hit + SIG_SKILL_NAME_MANAGER));
+    if (!code_readable(g_skill_manager, 4)) {
+        return;
+    }
+    g_skill_name = (SkillNameFn)(uintptr_t)call_target(hit + SIG_SKILL_NAME_CALL);
+    log_text("controller HUD: custom skills show the equipped skill");
 }
 
 void actionhud_install(void (*log)(const char *line)) {
@@ -142,5 +267,7 @@ void actionhud_install(void (*log)(const char *line)) {
         log_text(line);
         return;
     }
+    find_icons();
+    find_skill_names();
     log_text("controller HUD: button guides follow the bindings");
 }

@@ -8,17 +8,43 @@
 extern "C" {
 #endif
 
-/* uGUIActionPalette per-frame guide update: the branch that shows the multi
- * shortcut and simple communication icons, blanking the LT and RT guide text,
- * unless an option byte is set. Falling through hides the icons and keeps the
- * text; jo after a compare with zero never jumps. */
-#define SIG_TRIGGER_ICONS "A1 ?? ?? ?? ?? 8B 8F 20 0A 00 00 80 B8 ?? ?? 00 00 00 74 1E 85 C9 74 07 6A 00 E8"
-#define SIG_TRIGGER_ICONS_BRANCH 18
-#define TRIGGER_ICONS_SHOW 0x74u
-#define TRIGGER_ICONS_HIDE 0x70u
+/* uGUIActionPalette per-frame guide update: unless an option byte is set, it
+ * shows the multi shortcut and simple communication icons, which belong to the
+ * LT and RT guides, and blanks those guides' text. Gives the icon fields and
+ * the GUI object's thiscall setVisible(bool). */
+#define SIG_TRIGGER_ICONS                                                                                          \
+    "A1 ?? ?? ?? ?? 8B 8F ?? ?? 00 00 80 B8 ?? ?? 00 00 00 74 1E 85 C9 74 07 6A 00 E8 ?? ?? ?? ?? 8B 8F ?? ?? 00 " \
+    "00 85 C9"
+#define SIG_TRIGGER_ICONS_LT 7
+#define SIG_TRIGGER_ICONS_SET_VISIBLE 27
+#define SIG_TRIGGER_ICONS_RT 33
+
+/* uGUIActionPalette asking the player whether a custom skill palette is held
+ * (thiscall, returns al); while it is, the client blanks every guide but the
+ * palettes' own. */
+#define SIG_PALETTE_MODE "8B CD E8 ?? ?? ?? ?? 84 C0 74 39 33 C9 8B C1 83 E8 04"
+#define SIG_PALETTE_MODE_CALL 3
+
+/* cPlayer's custom skill for a held palette (0x100c040). The palette object
+ * sits at player+[PALETTE], its active palette (0 main, 1 sub) at
+ * +[ACTIVE], and each SLOTS field holds a two-entry skill id array indexed
+ * by that palette: left palette X and Y, then right palette X and Y. */
+#define SIG_CUSTOM_SKILL                                                                                           \
+    "8B 44 24 04 56 8B F1 83 F8 03 0F 87 ?? ?? ?? ?? FF 24 85 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 40 40 83 E0 04 83 C8 " \
+    "00 0F 84 ?? ?? ?? ?? 8B 44 24 0C C7 00 1C 00 00 00 8B 8E"
+#define SIG_CUSTOM_SKILL_PALETTE 0x37
+#define SIG_CUSTOM_SKILL_ACTIVE 0x45
+#define SIG_CUSTOM_SKILL_SLOTS {0x5E, 0xAD, 0xEC, 0x12B}
+
+/* uGUIActionPalette naming a custom skill: the GUI manager global, then a
+ * call to its thiscall getCustomSkillName(job, skill id), which returns the
+ * client's message text. */
+#define SIG_SKILL_NAME "8B 0D ?? ?? ?? ?? 6A 01 50 6A 03 E8 ?? ?? ?? ?? 50 FF 74 24 1C 8B CF E8"
+#define SIG_SKILL_NAME_MANAGER 2
+#define SIG_SKILL_NAME_CALL 12
 
 /* uGUIActionPalette right before it draws its button guides: mov ecx, ebp;
- * call. edi is the HUD; its guide text pointers sit at HUD_GUIDE_TEXT in the
+ * call. edi is the HUD and ebp the player; its guide text pointers sit at HUD_GUIDE_TEXT in the
  * order of HUD_GUIDE_MASKS, the pad masks its guide setter files them by. */
 #define SIG_HUD_GUIDES "8B CD E8 ?? ?? ?? ?? 68 07 10 00 00 8B C8 E8 ?? ?? ?? ?? 8A C8 88 4C 24 12"
 #define SIG_HUD_GUIDES_HOOK_LEN 7

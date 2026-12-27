@@ -55,10 +55,6 @@ static const OptionInfo k_options[PAD_OPT_COUNT] = {
     {"PaletteChords", "Palette chords for custom skills",
      "Custom skills 1 and 2 use the Left Palette button as part of their chord, and custom skills 3 and 4 use the "
      "Right Palette button, matching the base game.",
-     1},
-    {"HideTriggerIcons", "Trigger labels instead of icons",
-     "Replaces the multi shortcut and simple communication icons beside LT and RT on the controller HUD with text. "
-     "The full edition names the actions bound to LT and RT. Turn off to show the icons as the base game does.",
      1}
 };
 
@@ -467,8 +463,6 @@ int pad_option_get(const PadConfig *cfg, int option) {
     switch (option) {
     case OPT_PALETTE_CHORDS:
         return cfg->palette_chords;
-    case OPT_HIDE_TRIGGER_ICONS:
-        return cfg->hide_trigger_icons;
     default:
         return 0;
     }
@@ -481,9 +475,6 @@ void pad_option_set(PadConfig *cfg, int option, int value) {
     switch (option) {
     case OPT_PALETTE_CHORDS:
         cfg->palette_chords = value ? 1 : 0;
-        break;
-    case OPT_HIDE_TRIGGER_ICONS:
-        cfg->hide_trigger_icons = value ? 1 : 0;
         break;
     default:
         break;
@@ -658,6 +649,81 @@ int pad_guide_actions(const PadConfig *cfg, const PadBind *defaults, uint16_t he
         }
     }
     return found;
+}
+
+static int guided_by_client(int action) {
+    return pad_action_pad_slot_count(action) > 0 && action != ACT_MULTI && action != ACT_QUICKCHAT;
+}
+
+static int bind_has(const PadBind *bind, uint16_t buttons) {
+    int alt;
+    for (alt = 0; alt < PAD_CHORD_ALT; alt++) {
+        if (!pad_chord_is_keep(bind->chord[alt]) && bind->chord[alt].buttons == buttons) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void pad_guide_singles(const PadConfig *cfg, const PadBind *defaults, const int *buttons, int count, int *out) {
+    int i;
+    if (!buttons || !out) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        int action;
+        int found = -1;
+        int client = 0;
+        out[i] = -1;
+        if (!cfg || !cfg->enabled || buttons[i] < 0 || buttons[i] >= PAD_BTN_COUNT || buttons[i] == BTN_LT ||
+            buttons[i] == BTN_RT) {
+            continue;
+        }
+        for (action = 0; action < PAD_ACT_COUNT && !client; action++) {
+            PadBind bind;
+            /* A palette only names its button while held, when the client
+             * shows its own guides. */
+            if (k_actions[action].tab == TAB_MENU || action == ACT_GUARD || action == ACT_ATTRACT ||
+                !guide_bind(cfg, defaults, action, 1, &bind) || !bind_has(&bind, pad_button_bit(buttons[i]))) {
+                continue;
+            }
+            if (guided_by_client(action)) {
+                client = 1;
+            } else if (found < 0) {
+                found = action;
+            }
+        }
+        out[i] = client ? -1 : found;
+    }
+}
+
+int pad_guide_icon_action(const PadBind *defaults, int button) {
+    static const int icons[] = {ACT_MULTI, ACT_QUICKCHAT};
+    size_t i;
+    if (button != BTN_LT && button != BTN_RT) {
+        return -1;
+    }
+    for (i = 0; defaults && i < sizeof(icons) / sizeof(icons[0]); i++) {
+        if (defaults[icons[i]].chord[0].buttons == pad_button_bit(button)) {
+            return icons[i];
+        }
+    }
+    return button == BTN_LT ? ACT_MULTI : ACT_QUICKCHAT;
+}
+
+int pad_guide_on_button(const PadConfig *cfg, const PadBind *defaults, int action, int button) {
+    PadBind bind;
+    if (!cfg || action < 0 || action >= PAD_ACT_COUNT || button < 0 || button >= PAD_BTN_COUNT) {
+        return 0;
+    }
+    if (!guide_bind(cfg, defaults, action, 1, &bind)) {
+        PadBind fallback;
+        if (!pad_chord_is_keep(cfg->bind[action].chord[0]) || !pad_action_fallback(action, &fallback)) {
+            return 0;
+        }
+        bind = fallback;
+    }
+    return bind_has(&bind, pad_button_bit(button));
 }
 
 const char *pad_button_key(int button) {

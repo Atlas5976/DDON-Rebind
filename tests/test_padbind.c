@@ -622,6 +622,47 @@ static void test_action_hud(void) {
     expect(pad_guide_actions(&cfg, defaults, pad_button_bit(BTN_RT), buttons, HUD_GUIDE_COUNT, out) == 0 &&
                out[1] == -1,
            "a disabled config names nothing");
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[5] == -1, "a disabled config labels no single buttons");
+
+    pad_config_defaults(&cfg);
+    memset(defaults, 0, sizeof(defaults));
+    defaults[ACT_JUMP].chord[0].buttons = pad_button_bit(BTN_A);
+    defaults[ACT_SKILL1].chord[0].buttons = pad_button_bit(BTN_X);
+    defaults[ACT_ATTRACT].chord[0].buttons = pad_button_bit(BTN_RB);
+    defaults[ACT_MULTI].chord[0].buttons = pad_button_bit(BTN_LT);
+    defaults[ACT_QUICKCHAT].chord[0].buttons = pad_button_bit(BTN_RT);
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    for (i = 0; i < HUD_GUIDE_COUNT && out[i] < 0; i++) {
+    }
+    expect(i == HUD_GUIDE_COUNT, "shipped bindings leave every guide to the client");
+
+    cfg.bind[ACT_JOB3].chord[0].buttons = pad_button_bit(BTN_RB);
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[5] == ACT_JOB3 && out[4] == -1, "a job action moved onto RB names RB over its palette");
+    cfg.bind[ACT_CAMRESET].chord[0].buttons = pad_button_bit(BTN_RB);
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[5] == -1, "an action the client names on the same button keeps the client's text");
+    pad_bind_parse("RS", &cfg.bind[ACT_CAMRESET]);
+    cfg.bind[ACT_JOB3].chord[0].buttons = (uint16_t)(pad_button_bit(BTN_RB) | pad_button_bit(BTN_A));
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[5] == -1, "a chord is not a single-button label");
+
+    expect(pad_guide_icon_action(defaults, BTN_LT) == ACT_MULTI && pad_guide_icon_action(defaults, BTN_RT) == ACT_QUICKCHAT &&
+               pad_guide_icon_action(defaults, BTN_X) == -1 && pad_guide_icon_action(NULL, BTN_RT) == ACT_QUICKCHAT,
+           "each trigger icon belongs to its shipped action");
+    expect(pad_guide_on_button(&cfg, defaults, ACT_MULTI, BTN_LT) && pad_guide_on_button(&cfg, NULL, ACT_QUICKCHAT, BTN_RT),
+           "shipped trigger actions keep their icons, even before the game's defaults are known");
+    cfg.bind[ACT_MULTI].chord[0].buttons = pad_button_bit(BTN_X);
+    cfg.bind[ACT_SKILL1].chord[0].buttons = pad_button_bit(BTN_LB);
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(!pad_guide_on_button(&cfg, defaults, ACT_MULTI, BTN_LT) && out[1] == ACT_MULTI && out[4] == -1,
+           "multi shortcut moved to X drops its icon and names X");
+    pad_guide_actions(&cfg, defaults, 0, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[6] == -1, "the emptied trigger names nothing");
+    cfg.bind[ACT_SKILL1].chord[0].buttons = pad_button_bit(BTN_X);
+    pad_guide_singles(&cfg, defaults, buttons, HUD_GUIDE_COUNT, out);
+    expect(out[1] == -1, "a skill the player keeps on X keeps the client's text");
 }
 
 int main(void) {
@@ -660,22 +701,26 @@ int main(void) {
                strcmp(pad_option_key(OPT_PALETTE_CHORDS), "PaletteChords") == 0 &&
                pad_option_hint(OPT_PALETTE_CHORDS)[0] != 0,
            "palette chords for custom skills start on");
-    expect(cfg.hide_trigger_icons == 1 && pad_option_get(&cfg, OPT_HIDE_TRIGGER_ICONS) == 1 &&
-               strcmp(pad_option_key(OPT_HIDE_TRIGGER_ICONS), "HideTriggerIcons") == 0 &&
-               pad_option_default(OPT_HIDE_TRIGGER_ICONS) == 1,
-           "trigger shortcut icons start hidden");
+    expect(PAD_OPT_COUNT == 1, "the trigger icon option is gone");
     {
         /* Bytes from the PC client's uGUIActionPalette guide update. */
         static const uint8_t code[] = {0x90, 0x90, 0xA1, 0xA0, 0x44, 0x20, 0x02, 0x8B, 0x8F, 0x20, 0x0A, 0x00,
                                        0x00, 0x80, 0xB8, 0xD7, 0x4A, 0x00, 0x00, 0x00, 0x74, 0x1E, 0x85, 0xC9,
-                                       0x74, 0x07, 0x6A, 0x00, 0xE8, 0x04, 0xD5, 0x85, 0x00};
+                                       0x74, 0x07, 0x6A, 0x00, 0xE8, 0x04, 0xD5, 0x85, 0x00, 0x8B, 0x8F, 0x3C,
+                                       0x0A, 0x00, 0x00, 0x85, 0xC9};
         static const uint8_t pad_ext[] = {0x8B, 0x0D, 0xB4, 0x45, 0x20, 0x02, 0x8D, 0x89, 0x78, 0x10, 0x00, 0x00,
                                           0xE8, 0x8B, 0x0D, 0xB4, 0x45, 0x20, 0x02, 0x8D, 0x89, 0x78, 0x10, 0x00,
                                           0x00, 0xE8};
         size_t at = 0;
-        expect(code_find_unique(code, sizeof(code), SIG_TRIGGER_ICONS, &at) && at == 2 &&
-                   code[at + SIG_TRIGGER_ICONS_BRANCH] == TRIGGER_ICONS_SHOW,
-               "the trigger icon signature lands on the palette-held branch");
+        uint32_t lt;
+        uint32_t rt;
+        expect(code_find_unique(code, sizeof(code), SIG_TRIGGER_ICONS, &at) && at == 2, "SIG_TRIGGER_ICONS matches");
+        memcpy(&lt, code + at + SIG_TRIGGER_ICONS_LT, 4);
+        memcpy(&rt, code + at + SIG_TRIGGER_ICONS_RT, 4);
+        expect(lt == 0xA20u && rt == 0xA3Cu &&
+                   x86_rel_target(code + at + SIG_TRIGGER_ICONS_SET_VISIBLE,
+                                  0x00D3177Du + SIG_TRIGGER_ICONS_SET_VISIBLE) == 0x0158ECA0u,
+               "the trigger icon signature gives both icons and setVisible");
         expect(code_find(code, sizeof(code) - 8, SIG_TRIGGER_ICONS, 0) < 0, "a cut-off signature does not match");
         expect(code_find(pad_ext, sizeof(pad_ext), SIG_PAD_EXT, 0) == 0 &&
                    code_find(pad_ext, sizeof(pad_ext), SIG_PAD_EXT, 1) == 13 &&
@@ -855,10 +900,15 @@ int main(void) {
         cfg.palette_chords = 0;
         expect(pad_config_save(path, &cfg) && pad_config_load(path, &loaded) && loaded.palette_chords == 0,
                "palette chords can be saved off");
-        expect(loaded.hide_trigger_icons == 1, "hidden trigger icons save by default");
-        cfg.hide_trigger_icons = 0;
-        expect(pad_config_save(path, &cfg) && pad_config_load(path, &loaded) && loaded.hide_trigger_icons == 0,
-               "trigger icons can be saved shown");
+        {
+            FILE *old = fopen(path, "w");
+            if (old) {
+                fputs("[Options]\nHideTriggerIcons=1\nPaletteChords=0\n", old);
+                fclose(old);
+            }
+            expect(pad_config_load(path, &loaded) && loaded.palette_chords == 0,
+                   "an old trigger icon setting is ignored");
+        }
     }
 
     {

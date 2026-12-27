@@ -87,8 +87,6 @@ static int g_touch_original_ready;
 static uintptr_t g_game_base;
 static uintptr_t g_game_end;
 static int g_code_scanned;
-static uintptr_t g_icon_branch;
-static int g_icon_state = -1;
 static uintptr_t g_pad_ext_global;
 static int g_logged_pad_direct;
 
@@ -327,15 +325,6 @@ static void find_code_sites(void) {
 #ifndef PADBIND_LITE
     optionmenu_install(log_line);
 #endif
-    find_in_code(SIG_TRIGGER_ICONS, -1, &hits);
-    if (hits.count == 1) {
-        g_icon_branch = hits.first + SIG_TRIGGER_ICONS_BRANCH;
-        snprintf(line, sizeof(line), "trigger icon branch at=%08lX", (unsigned long)g_icon_branch);
-    } else {
-        snprintf(line, sizeof(line), "trigger icon branch not found (matches=%d), icons stay as the game draws them",
-                 hits.count);
-    }
-    log_line(line);
     find_in_code(SIG_PAD_GET_SETTING, -1, &hits);
     if (hits.count != 1) {
         snprintf(line, sizeof(line), "pad setting accessor not found (matches=%d), using the memory scan", hits.count);
@@ -351,32 +340,6 @@ static void find_code_sites(void) {
     g_pad_ext_global = hits.operand;
     snprintf(line, sizeof(line), "pad singleton pointer at=%08lX", (unsigned long)g_pad_ext_global);
     log_line(line);
-}
-
-static void apply_trigger_icons(const PadConfig *cfg) {
-    uint8_t want = cfg->enabled && cfg->hide_trigger_icons ? TRIGGER_ICONS_HIDE : TRIGGER_ICONS_SHOW;
-    uint8_t now = 0;
-    DWORD old_protect;
-    if (!g_icon_branch || g_icon_state == (int)want) {
-        return;
-    }
-    if (!safe_copy(g_icon_branch, &now, sizeof(now)) || (now != TRIGGER_ICONS_SHOW && now != TRIGGER_ICONS_HIDE)) {
-        log_line("trigger icon branch changed under the addon, leaving it alone");
-        g_icon_branch = 0;
-        return;
-    }
-    if (now != want) {
-        if (!VirtualProtect((void *)g_icon_branch, 1, PAGE_EXECUTE_READWRITE, &old_protect)) {
-            log_line("could not unprotect the trigger icon branch");
-            g_icon_branch = 0;
-            return;
-        }
-        *(volatile uint8_t *)g_icon_branch = want;
-        VirtualProtect((void *)g_icon_branch, 1, old_protect, &old_protect);
-        FlushInstructionCache(GetCurrentProcess(), (void *)g_icon_branch, 1);
-    }
-    g_icon_state = want;
-    log_line(want == TRIGGER_ICONS_HIDE ? "trigger shortcut icons hidden" : "trigger shortcut icons shown");
 }
 
 static int object_looks_like_key(uintptr_t object, const KeyLayout *layout) {
@@ -1213,7 +1176,6 @@ void gamehook_tick(void) {
     if (!g_code_scanned) {
         find_code_sites();
     }
-    apply_trigger_icons(&cfg);
     discover();
     if (g_masks_ready) {
         char line[220];
@@ -1288,7 +1250,6 @@ void gamehook_set_config(const PadConfig *cfg) {
     }
     EnterCriticalSection(&g_lock);
     g_cfg = *cfg;
-    apply_trigger_icons(&g_cfg);
     if (g_masks_ready) {
         apply_all(&g_cfg);
     }
@@ -1345,10 +1306,6 @@ int gamehook_copy_masks(KeyMasks *masks) {
     return ready;
 }
 
-int gamehook_trigger_icons_hidden(void) {
-    return g_icon_branch && g_icon_state == (int)TRIGGER_ICONS_HIDE;
-}
-
 int gamehook_touch_original(KeyEntrySnap *snap) {
     int ready;
     if (!snap || !g_lock_ready) {
@@ -1389,13 +1346,5 @@ void gamehook_stop(void) {
         WaitForSingleObject(g_thread, 1000);
         CloseHandle(g_thread);
         g_thread = NULL;
-    }
-    if (g_lock_ready) {
-        PadConfig off;
-        EnterCriticalSection(&g_lock);
-        off = g_cfg;
-        off.enabled = 0;
-        apply_trigger_icons(&off);
-        LeaveCriticalSection(&g_lock);
     }
 }

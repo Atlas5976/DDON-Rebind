@@ -11,13 +11,12 @@ extern "C" {
 #define PAD_TAB_COUNT 5
 #define PAD_TAB_MENUS 3
 #define PAD_TAB_OPTIONS 4
-#define PAD_OPT_COUNT 2
+#define PAD_OPT_COUNT 1
 #define PAD_BTN_COUNT 16
 #define PAD_CHORD_ALT 2
 
 enum {
-    OPT_PALETTE_CHORDS = 0,
-    OPT_HIDE_TRIGGER_ICONS
+    OPT_PALETTE_CHORDS = 0
 };
 
 enum {
@@ -126,7 +125,6 @@ typedef struct PadConfig {
     int enabled;
     int trigger_threshold;
     int palette_chords;
-    int hide_trigger_icons;
     PadBind bind[PAD_ACT_COUNT];
     uint8_t voc_set[PAD_VOC_COUNT][PAD_ACT_COUNT];
     PadBind voc_bind[PAD_VOC_COUNT][PAD_ACT_COUNT];
@@ -167,6 +165,17 @@ void pad_effective_format(const PadConfig *cfg, int action, char *out, int out_s
  * action. */
 int pad_guide_actions(const PadConfig *cfg, const PadBind *defaults, uint16_t held, const int *buttons, int count,
                       int *out);
+/* For each HUD guide button other than the triggers, an action bound to that
+ * button alone which the client's own guides never name, or -1 to keep the
+ * client's text. A button that also holds an action the client names, other
+ * than a palette, keeps its text. */
+void pad_guide_singles(const PadConfig *cfg, const PadBind *defaults, const int *buttons, int count, int *out);
+/* The action whose icon the client draws beside a trigger: the one shipped
+ * on that trigger, multi shortcut or simple communication. */
+int pad_guide_icon_action(const PadBind *defaults, int button);
+/* Whether an action, on its shipped bind when left on Default, sits on that
+ * button alone. */
+int pad_guide_on_button(const PadConfig *cfg, const PadBind *defaults, int action, int button);
 const char *pad_button_key(int button);
 const char *pad_button_label(int button);
 int pad_button_from_key(const char *key);
